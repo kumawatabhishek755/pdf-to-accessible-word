@@ -135,3 +135,64 @@ jobs:
             test, and this installer wraps that build. It has not been driven by
             hand on a Windows desktop yet.
           files: dist/*.exe
+
+  desktop-and-speech:
+    name: real desktop window and Windows speech
+    needs: build-installer
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Which speech voices does Windows offer, and do they speak Hindi
+        run: python tools/speech_check.py
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-folder-windows
+          path: dist
+
+      - name: Open the real window and photograph it
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path shots | Out-Null
+          $exe = "dist\PDF to Accessible Word.exe"
+          if (-not (Test-Path $exe)) { $exe = "dist\PDF to Accessible Word\PDF to Accessible Word.exe" }
+          Write-Host "exe: $exe"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--screenshot","shots\window-empty.png" -Wait -PassThru
+          Write-Host "empty window exit: $($proc.ExitCode)"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--automate","tests\fixtures\structured_en.pdf","--screenshot","shots\window-converted.png" -Wait -PassThru
+          Write-Host "converted window exit: $($proc.ExitCode)"
+          Get-ChildItem shots
+
+      - name: Put the screenshots where a link can reach them
+        shell: pwsh
+        run: |
+          git config user.name "build bot"
+          git config user.email "build@users.noreply.github.com"
+          git checkout -B ci-screenshots
+          New-Item -ItemType Directory -Force -Path docs/screenshots | Out-Null
+          Copy-Item shots/*.png docs/screenshots/ -Force
+          git add docs/screenshots
+          git commit -m "CI screenshots from the Windows runner" || echo "nothing changed"
+          git push --force origin ci-screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screenshots
+          path: shots/*.png
