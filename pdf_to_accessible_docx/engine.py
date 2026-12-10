@@ -1,0 +1,175 @@
+"""The Indra OCR engine: models on disk, then pages out.
+
+Two jobs live here:
+
+* Model management.  The installer stays small because the models are not in
+  it; they are fetched on demand (about 89 MB without the math models) and
+  cached, and the app asks the user before fetching anything.
+* A thin wrapper that streams pages, one at a time, so a 1 GB laptop can convert
+  a long PDF without loading it all.  Indra is used with one worker and one
+  thread, its own recommended default for small machines.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+from pathlib import Path
+
+HF_REPO = "datalab-to/indra-ocr"
+MODEL_MB_APPROX = 89
+MODEL_FILES = ("det.onnx", "rec.onnx", "meta.json")
+
+
+class ModelError(RuntimeError):
+    """The OCR models are missing and could not be downloaded."""
+
+
+class ConversionCancelled(RuntimeError):
+    """The user pressed Cancel."""
+
+
+def cache_root() -> Path:
+    base = os.environ.get("HF_HOME")
+    if base:
+        return Path(base)
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "huggingface"
+    return Path.home() / ".cache" / "huggingface"
+
+
+def model_cache_dir() -> Path:
+    return cache_root() / "hub" / ("models--" + HF_REPO.replace("/", "--"))
+
+
+def _dir_size_mb(path: Path) -> float:
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                pass
+    return round(total / 1e6, 1)
+
+
+def local_model_dir():
+    """A user-supplied model folder, if one is configured."""
+    p = os.environ.get("INDRA_OCR_MODEL_DIR")
+    if not p:
+        return None
+    path = Path(p).expanduser()
+    if all((path / f).exists() for f in MODEL_FILES):
+        return path
+    return None
+
+
+def models_present() -> bool:
+    """True when a conversion can start without downloading anything."""
+    if local_model_dir():
+        return True
+    try:
+        from huggingface_hub import snapshot_download
+        from indra_ocr.models import HF_REVISION, download_patterns
+
+        allow, ignore = download_patterns(False)
+        snap = Path(snapshot_download(HF_REPO, revision=HF_REVISION,
+                                      local_files_only=True,
+                                      allow_patterns=allow,
+                                      ignore_patterns=ignore))
+        return all((snap / f).exists() for f in MODEL_FILES)
+    except Exception:
+        return False
+
+
+def download_models(progress=None, cancel=None) -> Path:
+    """Fetch the OCR models, reporting megabytes as they land.
+
+    progress(fraction_or_None, message) is called about once a second.
+    cancel() returning True aborts with ConversionCancelled.
+    """
+    if models_present():
+        return local_model_dir() or _snapshot_path()
+
+    cache = model_cache_dir()
+    result, error = {}, []
+
+    def work():
+        try:
+            import indra_ocr
+
+            result["path"] = indra_ocr.model_dir(math=False)
+        except Exception as exc:  # noqa: BLE001  (network, disk, access)
+            error.append(exc)
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    started = time.time()
+    while thread.is_alive():
+        if cancel and cancel():
+            raise ConversionCancelled("The model download was cancelled.")
+        mb = _dir_size_mb(cache)
+        if progress:
+            frac = min(0.99, mb / float(MODEL_MB_APPROX)) if mb else None
+            progress(frac, "Downloading the OCR models: %.0f of about %d MB" % (mb, MODEL_MB_APPROX))
+        time.sleep(1.0)
+    thread.join()
+
+    if error:
+        exc = error[0]
+        raise ModelError(
+            "The OCR models could not be downloaded. Check the internet "
+            "connection and try again. Details: %s: %s"
+            % (type(exc).__name__, str(exc).strip().splitlines()[0][:200])
+        ) from exc
+    if progress:
+        progress(1.0, "OCR models ready (%.0f MB in %.0f seconds)"
+                 % (_dir_size_mb(cache), time.time() - started))
+    return Path(result["path"])
+
+
+def _snapshot_path() -> Path:
+    from huggingface_hub import snapshot_download
+    from indra_ocr.models import HF_REVISION, download_patterns
+
+    allow, ignore = download_patterns(False)
+    return Path(snapshot_download(HF_REPO, revision=HF_REVISION,
+                                  local_files_only=True,
+                                  allow_patterns=allow,
+                                  ignore_patterns=ignore))
+
+
+class IndraEngine:
+    """Streams Indra pages for one or more PDFs."""
+
+    def __init__(self, threads=1, mode="auto", dpi=200, math=False, furniture=False):
+        self.threads = threads or 1
+        self.mode = mode
+        self.dpi = dpi
+        self.math = math
+        self.furniture = furniture
+        self._conv = None
+
+    def _converter(self):
+        if self._conv is None:
+            import indra_ocr
+
+            self._conv = indra_ocr.load(
+                threads=self.threads,
+                mode=self.mode,
+                dpi=self.dpi,
+                math=self.math,
+                furniture=self.furniture,
+            )
+        return self._conv
+
+    def iter_pages(self, pdf_path, max_pages=None, progress=None):
+        """Yield (index, page).  Pages are released as soon as they are used."""
+        kwargs = {}
+        if max_pages:
+            kwargs["max_pages"] = max_pages
+        for index, page in self._converter().convert(str(pdf_path), **kwargs):
+            yield index, page
+            if progress:
+                progress(index + 1)

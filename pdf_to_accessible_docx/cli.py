@@ -1,0 +1,62 @@
+"""Command line entry point: the headless path, used by the tests and by CI."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from .core import ConvertOptions, ConversionError, convert_pdf
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(
+        prog="pdf-to-accessible-word",
+        description="Convert a PDF into a screen-reader-friendly Word file with "
+                    "Indra OCR.  Runs entirely on this machine.")
+    ap.add_argument("input", help="input PDF")
+    ap.add_argument("-o", "--output", required=True, help="output .docx")
+    ap.add_argument("--mode", default="auto", choices=["auto", "ocr", "text"],
+                    help="auto (default) reads a good text layer and OCRs the rest")
+    ap.add_argument("--dpi", type=int, default=200, help="render resolution (default 200)")
+    ap.add_argument("--max-pages", type=int, default=None, help="read at most N pages")
+    ap.add_argument("--threads", type=int, default=1, help="OCR threads (default 1)")
+    ap.add_argument("--keep-furniture", action="store_true", help="keep page headers and footers")
+    ap.add_argument("--title", default=None, help="document title (default: first heading)")
+    ap.add_argument("--lang", default="hi-IN", help="document language (default hi-IN)")
+    ap.add_argument("--font", default="Nirmala UI", help="font name (default Nirmala UI)")
+    ap.add_argument("--keep-md", default=None, help="also write the intermediate markdown here")
+    ap.add_argument("--verify-json", default=None, help="write the verification report as JSON here")
+    ap.add_argument("--verbose", action="store_true", help="print every heading and its level")
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+
+    def progress(fraction, message):
+        print(message, file=sys.stderr)
+
+    opts = ConvertOptions(mode=args.mode, dpi=args.dpi, max_pages=args.max_pages,
+                          threads=args.threads, keep_furniture=args.keep_furniture,
+                          title=args.title, lang=args.lang, font=args.font,
+                          keep_md=args.keep_md, verbose=args.verbose)
+    try:
+        result = convert_pdf(args.input, args.output, opts, progress=progress)
+    except ConversionError as exc:
+        print("Error: %s" % exc, file=sys.stderr)
+        return 1
+
+    report = dict(result.report)
+    report["pages"] = result.pages
+    report["output"] = str(result.output_path)
+    report["seconds"] = result.seconds
+    if args.verify_json:
+        with open(args.verify_json, "w", encoding="utf-8") as fh:
+            json.dump(report, fh, indent=2, ensure_ascii=False)
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
