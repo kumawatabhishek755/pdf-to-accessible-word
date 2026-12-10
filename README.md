@@ -37,10 +37,13 @@ Escape से कन्वर्ज़न रद्द, F1 से सारे �
 **मुफ़्त और ओपन सोर्स:** यह ऐप MIT लाइसेंस के तहत मुफ़्त है, (c) 2026 अभिषेक
 कुमावत। कोई भी इसे इस्तेमाल, बदलाव और बाँट सकता है।
 
-**क्या जाँचा गया है:** विंडोज़ पर हमारी अपनी टेस्टिंग से यह साबित होता है कि
-पैकेज किया हुआ ऐप चलता है और पीडीएफ़ बदलता है। यह नहीं साबित होता कि विंडो असली
-डेस्कटॉप पर कैसी दिखती है, क्योंकि इसे अभी किसी ने हाथ से विंडोज़ पर नहीं
-चलाया। पहली बार चलाते समय इसे जाँच मानिए, वादा नहीं।
+**क्या जाँचा गया है:** विंडोज़ पर हमारी टेस्टिंग से यह साबित होता है कि पैकेज
+किया हुआ ऐप चलता है, सब कुछ लोड करता है और पीडीएफ़ बदलता है।
+
+विंडो को अभी तक सिर्फ़ लिनक्स डिस्प्ले पर (वर्चुअल एक्स सर्वर पर) देखा गया है;
+विंडोज़ डेस्कटॉप पर किसी ने इसे नहीं देखा। विंडोज़ पर ऐप खोलने की कोशिश एक
+GitHub रनर पर की गई और वह अटक गई, क्योंकि रनर पर कोई असली डेस्कटॉप नहीं होता।
+वह जाँच बाकी है। पहली बार चलाते समय इसे जाँच मानिए, वादा नहीं।
 
 ---
 
@@ -126,12 +129,17 @@ or Piper models.
 
 The Windows CI job runs the headless tests on real PDFs, builds the app, runs
 the packaged exe's self test, and builds the installer. That proves the packaged
-exe starts and converts on Windows. It does not prove the window looks right on
-a real desktop: nobody has driven this build by hand on a Windows machine yet.
+exe starts, imports everything and converts on Windows.
+
+The window itself has only been seen on a Linux display, under a virtual X
+server: nobody has looked at it on a Windows desktop yet. A Windows GUI launch
+was attempted on a GitHub runner and stalled - the runner has no interactive
+desktop, and a first-run dialog had nothing to click. That test is pending.
 Treat the first run as a check, not a promise.
 
 ### What is not verified
 
+* The window has not been launched on a Windows desktop yet (see above).
 * Indra OCR says it is tested on Linux and macOS only. It is not a supported
   Windows platform upstream. It does install and run on Windows in CI (see the
   Actions tab), but that is our test, not the upstream project's promise.

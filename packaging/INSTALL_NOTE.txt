@@ -16,9 +16,10 @@ title and the document language.
 
 This app is free software under the MIT licence, (c) 2026 Abhishek Kumawat.
 
-What has been tested: our Windows build tests prove that the packaged app starts
-and converts a PDF. Nobody has driven this build by hand on a Windows desktop
-yet, so treat the first run as a check, not a promise.
+What has been tested: our Windows build tests prove that the packaged app starts,
+loads everything and converts a PDF. The window itself has only been seen on a
+Linux display so far; launching it on a Windows desktop is still pending. Treat
+the first run as a check, not a promise.
 
 ------------------------------------------------------------
 
@@ -35,5 +36,6 @@ yet, so treat the first run as a check, not a promise.
 यह ऐप MIT लाइसेंस के तहत मुफ़्त है, (c) 2026 अभिषेक कुमावत।
 
 क्या जाँचा गया है: हमारी विंडोज़ टेस्टिंग से यह साबित होता है कि पैकेज किया
-हुआ ऐप चलता है और पीडीएफ़ बदलता है। इसे अभी किसी ने हाथ से विंडोज़ डेस्कटॉप पर
-नहीं चलाया, इसलिए पहली बार चलाते समय इसे जाँच मानिए, वादा नहीं।
+हुआ ऐप चलता है, सब कुछ लोड करता है और पीडीएफ़ बदलता है। विंडो अभी सिर्फ़ लिनक्स
+डिस्प्ले पर देखी गई है; विंडोज़ डेस्कटॉप पर उसे खोलकर देखना बाकी है। पहली बार
+चलाते समय इसे जाँच मानिए, वादा नहीं।

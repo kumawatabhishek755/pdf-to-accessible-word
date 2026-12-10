@@ -139,6 +139,10 @@ jobs:
   desktop-and-speech:
     name: real desktop window and Windows speech
     needs: build-installer
+    # A GitHub runner has no interactive desktop: this job hung for 24 minutes
+    # waiting for a window that nothing could click.  It only runs when asked
+    # for by hand, and every launch below is bounded by a hard timeout.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 25
     permissions:
@@ -174,10 +178,18 @@ jobs:
           $exe = "dist\PDF to Accessible Word.exe"
           if (-not (Test-Path $exe)) { $exe = "dist\PDF to Accessible Word\PDF to Accessible Word.exe" }
           Write-Host "exe: $exe"
-          $proc = Start-Process -FilePath $exe -ArgumentList "--screenshot","shots\window-empty.png" -Wait -PassThru
-          Write-Host "empty window exit: $($proc.ExitCode)"
-          $proc = Start-Process -FilePath $exe -ArgumentList "--automate","tests\fixtures\structured_en.pdf","--screenshot","shots\window-converted.png" -Wait -PassThru
-          Write-Host "converted window exit: $($proc.ExitCode)"
+          function Run-Bounded($arguments, $label) {
+            $proc = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru
+            if (-not $proc.WaitForExit(60000)) {
+              Write-Host "$label did not finish in 60 seconds: no interactive desktop on this runner"
+              $proc.Kill()
+              return $false
+            }
+            Write-Host "$label exit: $($proc.ExitCode)"
+            return ($proc.ExitCode -eq 0)
+          }
+          Run-Bounded @("--screenshot","shots\window-empty.png") "empty window"
+          Run-Bounded @("--automate","tests\fixtures\structured_en.pdf","--screenshot","shots\window-converted.png") "converted window"
           Get-ChildItem shots
 
       - name: Put the screenshots where a link can reach them

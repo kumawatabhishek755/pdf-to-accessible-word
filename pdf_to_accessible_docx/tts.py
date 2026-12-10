@@ -89,8 +89,9 @@ class SapiSpeaker(Speaker):
 
     def save_wav(self, text: str, path) -> None:
         stream = self._comtypes.CreateObject("SAPI.SpFileStream")
-        # 3 = SSFMCreateForWrite
-        stream.Open(str(path), 3, False)
+        # 3 = SSFMCreateForWrite.  Do not pass a format: an explicit None or
+        # False here is rejected with a COM error, the stream uses its default.
+        stream.Open(str(path), 3)
         previous = self._voice.AudioOutputStream
         try:
             self._voice.AudioOutputStream = stream

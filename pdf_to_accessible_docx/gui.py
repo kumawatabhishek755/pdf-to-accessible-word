@@ -527,6 +527,10 @@ class MainFrame(wx.Frame):
         """Runs on a worker thread at startup."""
         if models_present():
             wx.CallAfter(self.say, "The OCR models are ready. Add a PDF to begin.", False)
+        elif self._automate or self._screenshot:
+            # A test run must never sit on a modal dialog waiting for a click.
+            wx.CallAfter(self.say, "The OCR models are missing; the model prompt "
+                                   "is skipped in an automated run.", False)
         else:
             wx.CallAfter(self._offer_models)
 
