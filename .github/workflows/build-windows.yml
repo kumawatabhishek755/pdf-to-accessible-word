@@ -36,6 +36,7 @@ jobs:
 
       - name: Convert the fixtures from the command line, Windows path
         run: |
+          mkdir out
           python -m pdf_to_accessible_docx tests/fixtures/structured_en.pdf -o out/structured_en.docx --verify-json out/structured_en.json
           python -m pdf_to_accessible_docx tests/fixtures/hindi_scan.pdf -o out/hindi_scan.docx
           python -m pdf_to_accessible_docx tests/fixtures/hindi_legacy.pdf -o out/hindi_legacy.docx
@@ -46,3 +47,50 @@ jobs:
           path: |
             out/*.docx
             out/*.json
+
+  build-installer:
+    name: build the app and the installer
+    needs: core-test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+
+      - name: Build the app (one folder, not single file)
+        run: pyinstaller --noconfirm --clean packaging/pdf_to_accessible_word.spec
+
+      - name: Smoke test the built exe
+        shell: pwsh
+        run: |
+          $exe = "dist\PDF to Accessible Word\PDF to Accessible Word.exe"
+          if (-not (Test-Path $exe)) { throw "the exe was not built" }
+          & $exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw "the built exe failed its self test" }
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build the installer
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\installer.iss'
+
+      - name: Upload the app folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-folder-windows
+          path: dist/PDF to Accessible Word
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/*.exe

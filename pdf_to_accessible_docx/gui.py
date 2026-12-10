@@ -1,0 +1,822 @@
+"""The window: wxPython, keyboard first, screen reader first.
+
+Everything here is built from standard wx controls, because a screen reader can
+only read what the operating system can see: no custom-drawn controls, no
+icon-only buttons, no multi-column grids, no mouse-only actions.
+
+Three things do most of the work for a blind user:
+
+* the first control on the window is a label that says how to drive the app, and
+  it takes focus when the window opens, so the first thing the screen reader
+  says is how to use it;
+* every button carries its shortcut in its own label ("Convert<TAB>Ctrl+Enter"),
+  so the key is read out as part of the button;
+* every state change is written to the status line, added to the messages list
+  and, when speech is on, spoken, so progress is heard and not only drawn.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import threading
+from pathlib import Path
+
+import wx
+
+from . import reader, tts
+from .core import ConversionError, ConvertOptions, convert_pdf
+from .engine import (MODEL_MB_APPROX, ConversionCancelled, ModelError,
+                     download_models, models_present)
+
+APP_NAME = "PDF to Accessible Word"
+SETTINGS_PATH = Path.home() / ".pdf-to-accessible-word.json"
+
+INSTRUCTIONS = (
+    "Press the alt key to reach the menu, or the tab key to move between the "
+    "buttons. The list of chosen files comes after the buttons. "
+    "\u0938\u0939\u093e\u092f\u0924\u093e \u0915\u0947 \u0932\u093f\u090f Alt "
+    "\u0926\u092c\u093e\u090f\u0902, \u092c\u091f\u0928 \u0915\u0947 \u0932\u093f\u090f "
+    "Tab \u0926\u092c\u093e\u090f\u0902\u0964"
+)
+
+
+class FocusableLabel(wx.StaticText):
+    """A plain label that can take focus, so it is a real tab stop."""
+
+    def AcceptsFocusFromKeyboard(self):
+        return True
+
+
+def big(control, points=12, height=46):
+    font = control.GetFont()
+    font.SetPointSize(points)
+    control.SetFont(font)
+    control.SetMinSize((-1, height))
+    return control
+
+
+def load_settings():
+    try:
+        return json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_settings(data):
+    try:
+        SETTINGS_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def default_output_dir():
+    documents = Path.home() / "Documents"
+    if documents.exists():
+        return documents / "PDF to Word"
+    return Path.home() / "PDF to Word"
+
+
+class ProgressDialog(wx.Dialog):
+    """Progress the user can re-read: every step is an item in a list."""
+
+    def __init__(self, parent, title, cancel_label="Cancel"):
+        super().__init__(parent, title=title, size=(640, 420),
+                         style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        self.cancelled = False
+        panel = wx.Panel(self)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+
+        heading = FocusableLabel(panel, label=title)
+        heading.SetName(title)
+        heading.SetFont(big(heading, 14).GetFont())
+        sizer.Add(heading, 0, wx.ALL | wx.EXPAND, 10)
+
+        self.steps = wx.ListBox(panel, style=wx.LB_SINGLE | wx.LB_NEEDED_SB)
+        self.steps.SetName("Progress steps, newest at the bottom")
+        sizer.Add(self.steps, 1, wx.LEFT | wx.RIGHT | wx.EXPAND, 10)
+
+        self.gauge = wx.Gauge(panel, range=100)
+        self.gauge.SetName("Progress")
+        sizer.Add(self.gauge, 0, wx.ALL | wx.EXPAND, 10)
+
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        row.AddStretchSpacer()
+        self.cancel_button = big(wx.Button(panel, id=wx.ID_CANCEL, label=cancel_label))
+        self.cancel_button.SetName(cancel_label)
+        row.Add(self.cancel_button, 0)
+        sizer.Add(row, 0, wx.ALL | wx.EXPAND, 10)
+
+        panel.SetSizer(sizer)
+        self.Bind(wx.EVT_BUTTON, self._on_cancel, self.cancel_button)
+        self.Bind(wx.EVT_CLOSE, self._on_cancel)
+        self.steps.SetFocus()
+
+    def _on_cancel(self, _event=None):
+        self.cancelled = True
+        self.step("Cancelling...")
+
+    def step(self, text, fraction=None):
+        if not text:
+            return
+        self.steps.Append(text)
+        self.steps.SetSelection(self.steps.GetCount() - 1)
+        if fraction is not None:
+            self.gauge.SetValue(max(0, min(100, int(round(fraction * 100)))))
+        if wx.Window.FindFocus() not in (self.steps, self.cancel_button):
+            self.steps.SetFocus()
+
+
+class ListenDialog(wx.Dialog):
+    """Reads the converted document aloud, one paragraph at a time."""
+
+    def __init__(self, parent, docx_path: Path, speaker: tts.Speaker):
+        super().__init__(parent, title="Listen to %s" % docx_path.name,
+                         size=(780, 560),
+                         style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        self.docx_path = Path(docx_path)
+        self.speaker = speaker
+        self.lines = reader.document_lines(self.docx_path)
+        self.index = 0
+        self.playing = False
+        self._timer = None
+
+        panel = wx.Panel(self)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+
+        self.status = FocusableLabel(panel, label="Ready. %d paragraphs." % len(self.lines))
+        self.status.SetName("Speech status")
+        sizer.Add(self.status, 0, wx.ALL | wx.EXPAND, 10)
+
+        self.text = wx.TextCtrl(panel, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2)
+        self.text.SetName("Document text")
+        self.text.SetValue("\n\n".join(self.lines))
+        sizer.Add(self.text, 1, wx.LEFT | wx.RIGHT | wx.EXPAND, 10)
+
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        self.play_button = big(wx.Button(panel, label="&Play\tCtrl+P"))
+        self.play_button.SetName("Play")
+        self.stop_button = big(wx.Button(panel, label="&Stop\tCtrl+."))
+        self.stop_button.SetName("Stop")
+        self.save_button = big(wx.Button(panel, label="Save &audio...\tCtrl+S"))
+        self.save_button.SetName("Save audio")
+        self.close_button = big(wx.Button(panel, id=wx.ID_CLOSE, label="&Close\tEscape"))
+        self.close_button.SetName("Close")
+        for button in (self.play_button, self.stop_button, self.save_button, self.close_button):
+            row.Add(button, 0, wx.RIGHT, 8)
+        sizer.Add(row, 0, wx.ALL, 10)
+        panel.SetSizer(sizer)
+
+        self.Bind(wx.EVT_BUTTON, self.on_play, self.play_button)
+        self.Bind(wx.EVT_BUTTON, self.on_stop, self.stop_button)
+        self.Bind(wx.EVT_BUTTON, self.on_save, self.save_button)
+        self.Bind(wx.EVT_BUTTON, lambda e: self.Close(), self.close_button)
+        self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.play_button.SetFocus()
+        self._describe_engine()
+
+    def _describe_engine(self):
+        if not self.speaker.available:
+            self.status.SetLabel("No speech engine is available on this machine.")
+            return
+        voices = self.speaker.voices()
+        note = "Using %s." % self.speaker.description
+        if voices:
+            note += " Voices installed: %s." % ", ".join(voices[:6])
+        self.status.SetLabel(note)
+
+    def _speak_current(self):
+        if self.index >= len(self.lines):
+            self.playing = False
+            self.status.SetLabel("Finished reading. %d paragraphs." % len(self.lines))
+            self.play_button.SetFocus()
+            return
+        line = self.lines[self.index]
+        start = self.text.GetValue().find(line)
+        if start >= 0:
+            self.text.SetSelection(start, start + len(line))
+            self.text.ShowPosition(start)
+        self.status.SetLabel("Reading paragraph %d of %d." % (self.index + 1, len(self.lines)))
+        self.speaker.speak(line)
+        # The engine speaks in the background; move on when it has had its time.
+        self._timer = wx.CallLater(max(1500, int(len(line) * 95)), self._next)
+
+    def _next(self):
+        if not self.playing:
+            return
+        self.index += 1
+        self._speak_current()
+
+    def on_play(self, _event=None):
+        if self.playing:
+            return
+        self.playing = True
+        self._speak_current()
+
+    def on_stop(self, _event=None):
+        self.playing = False
+        try:
+            self.speaker.stop()
+        except Exception:
+            pass
+        self.status.SetLabel("Stopped at paragraph %d of %d." % (self.index + 1, len(self.lines)))
+
+    def on_save(self, _event=None):
+        default = str(self.docx_path.with_suffix(".wav"))
+        with wx.FileDialog(self, "Save the document as audio", defaultFile=default,
+                           wildcard="WAV audio (*.wav)|*.wav",
+                           style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            target = dialog.GetPath()
+        self.status.SetLabel("Writing the audio file, please wait.")
+        text = "\n".join(self.lines)
+
+        def work():
+            try:
+                self.speaker.save_wav(text, target)
+            except Exception as exc:  # noqa: BLE001
+                wx.CallAfter(self.status.SetLabel, "Could not write the audio: %s" % exc)
+            else:
+                wx.CallAfter(self.status.SetLabel, "Saved the audio to %s" % target)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_close(self, _event=None):
+        self.playing = False
+        try:
+            self.speaker.stop()
+        except Exception:
+            pass
+        self.Destroy()
+
+
+ID_ADD = wx.NewIdRef()
+ID_REMOVE = wx.NewIdRef()
+ID_START = wx.NewIdRef()
+ID_STOP = wx.NewIdRef()
+ID_MODELS = wx.NewIdRef()
+ID_OUTDIR = wx.NewIdRef()
+ID_OPENOUT = wx.NewIdRef()
+ID_LISTEN = wx.NewIdRef()
+ID_AUDIO = wx.NewIdRef()
+ID_SPEAK = wx.NewIdRef()
+ID_ENGINES = wx.NewIdRef()
+ID_SHORTCUTS = wx.NewIdRef()
+ID_ABOUT = wx.NewIdRef()
+
+
+class MainFrame(wx.Frame):
+    def __init__(self, automate=None, screenshot=None):
+        super().__init__(None, title=APP_NAME, size=(1000, 780))
+        self.settings = load_settings()
+        self.files = []
+        self.last_output = None
+        self.speaker = tts.default_speaker()
+        self.speak_status = bool(self.settings.get("speak_status", True))
+        self.output_dir = Path(self.settings.get("output_dir") or default_output_dir())
+        self._busy = False
+        self._automate = automate or []
+        self._screenshot = screenshot
+        self._converted = []
+
+        panel = wx.Panel(self)
+        self.panel = panel
+        root = wx.BoxSizer(wx.VERTICAL)
+
+        self.instructions = FocusableLabel(panel, label=INSTRUCTIONS)
+        self.instructions.SetName("How to use this window")
+        self.instructions.Wrap(940)
+        root.Add(self.instructions, 0, wx.ALL | wx.EXPAND, 12)
+
+        row1 = wx.BoxSizer(wx.HORIZONTAL)
+        self.add_button = big(wx.Button(panel, label="&Add PDF files...\tCtrl+O"))
+        self.add_button.SetName("Add PDF files")
+        self.remove_button = big(wx.Button(panel, label="&Remove selected\tDelete"))
+        self.remove_button.SetName("Remove selected file")
+        self.convert_button = big(wx.Button(panel, label="&Convert\tCtrl+Enter"))
+        self.convert_button.SetName("Convert")
+        for button in (self.add_button, self.remove_button, self.convert_button):
+            row1.Add(button, 1, wx.RIGHT, 8)
+        root.Add(row1, 0, wx.LEFT | wx.RIGHT | wx.EXPAND, 12)
+
+        row2 = wx.BoxSizer(wx.HORIZONTAL)
+        self.listen_button = big(wx.Button(panel, label="&Listen\tCtrl+L"))
+        self.listen_button.SetName("Listen to the converted document")
+        self.audio_button = big(wx.Button(panel, label="Save &audio...\tCtrl+S"))
+        self.audio_button.SetName("Save the document as audio")
+        self.open_button = big(wx.Button(panel, label="Open output &folder\tCtrl+Shift+O"))
+        self.open_button.SetName("Open output folder")
+        for button in (self.listen_button, self.audio_button, self.open_button):
+            row2.Add(button, 1, wx.RIGHT, 8)
+        root.Add(row2, 0, wx.ALL | wx.EXPAND, 12)
+
+        root.Add(FocusableLabel(panel, label="Chosen PDF files"), 0, wx.LEFT, 12)
+        self.file_list = wx.ListBox(panel, style=wx.LB_SINGLE | wx.LB_NEEDED_SB)
+        self.file_list.SetName("Chosen PDF files, one per line")
+        root.Add(self.file_list, 3, wx.LEFT | wx.RIGHT | wx.EXPAND, 12)
+
+        out_row = wx.BoxSizer(wx.HORIZONTAL)
+        out_row.Add(FocusableLabel(panel, label="Output folder"), 0,
+                    wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 8)
+        self.output_box = wx.TextCtrl(panel, style=wx.TE_READONLY)
+        self.output_box.SetName("Output folder path")
+        self.output_box.SetValue(str(self.output_dir))
+        out_row.Add(self.output_box, 1, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 8)
+        self.change_button = big(wx.Button(panel, label="Chan&ge...\tCtrl+D"), 11, 40)
+        self.change_button.SetName("Change output folder")
+        out_row.Add(self.change_button, 0)
+        root.Add(out_row, 0, wx.ALL | wx.EXPAND, 12)
+
+        self.gauge = wx.Gauge(panel, range=100)
+        self.gauge.SetName("Progress")
+        root.Add(self.gauge, 0, wx.LEFT | wx.RIGHT | wx.EXPAND, 12)
+
+        self.status = FocusableLabel(panel, label="Ready. Add a PDF to begin.")
+        self.status.SetName("Status")
+        root.Add(self.status, 0, wx.ALL | wx.EXPAND, 12)
+
+        root.Add(FocusableLabel(panel, label="Messages"), 0, wx.LEFT, 12)
+        self.log = wx.TextCtrl(panel, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2)
+        self.log.SetName("Messages")
+        root.Add(self.log, 2, wx.ALL | wx.EXPAND, 12)
+
+        panel.SetSizer(root)
+        self._build_menu()
+        self._bind()
+        self.Maximize(True)
+        self._update_buttons()
+        wx.CallAfter(self.instructions.SetFocus)
+        threading.Thread(target=self._check_models, daemon=True).start()
+        if self._automate:
+            wx.CallLater(700, self._run_automation)
+        elif self._screenshot:
+            wx.CallLater(1500, self._capture_and_exit)
+
+    def _build_menu(self):
+        bar = wx.MenuBar()
+
+        file_menu = wx.Menu()
+        file_menu.Append(ID_ADD, "&Add PDF files...\tCtrl+O", "Choose the PDFs to convert")
+        file_menu.Append(ID_REMOVE, "&Remove selected\tDelete", "Remove the selected file")
+        file_menu.AppendSeparator()
+        file_menu.Append(wx.ID_EXIT, "E&xit\tCtrl+Q", "Close the app")
+        bar.Append(file_menu, "&File")
+
+        convert_menu = wx.Menu()
+        convert_menu.Append(ID_START, "&Start conversion\tCtrl+Enter", "Convert every chosen PDF")
+        convert_menu.Append(ID_STOP, "&Cancel\tEscape", "Stop the conversion")
+        convert_menu.AppendSeparator()
+        convert_menu.Append(ID_MODELS, "&Download OCR models...",
+                            "Fetch the OCR models, about %d MB" % MODEL_MB_APPROX)
+        convert_menu.Append(ID_OUTDIR, "Change output &folder...\tCtrl+D", "Where to save the .docx")
+        convert_menu.Append(ID_OPENOUT, "Open output &folder\tCtrl+Shift+O", "Open the output folder")
+        bar.Append(convert_menu, "&Convert")
+
+        speech_menu = wx.Menu()
+        speech_menu.Append(ID_LISTEN, "&Listen to the document\tCtrl+L", "Read it aloud")
+        speech_menu.Append(ID_AUDIO, "Save &audio...\tCtrl+S", "Write the spoken document to a WAV")
+        speech_menu.AppendSeparator()
+        self.speak_item = speech_menu.AppendCheckItem(ID_SPEAK, "Read status &aloud",
+                                                      "Speak every status change")
+        self.speak_item.Check(self.speak_status)
+        speech_menu.Append(ID_ENGINES, "Speech &engines...", "Which engine and voices are in use")
+        bar.Append(speech_menu, "&Speech")
+
+        help_menu = wx.Menu()
+        help_menu.Append(ID_SHORTCUTS, "&Keyboard shortcuts\tF1", "Every shortcut in one list")
+        help_menu.Append(ID_ABOUT, "&About", "What this app is, and its licences")
+        bar.Append(help_menu, "&Help")
+
+        self.SetMenuBar(bar)
+        self.Bind(wx.EVT_MENU, self.on_add, id=ID_ADD)
+        self.Bind(wx.EVT_MENU, self.on_remove, id=ID_REMOVE)
+        self.Bind(wx.EVT_MENU, lambda e: self.Close(), id=wx.ID_EXIT)
+        self.Bind(wx.EVT_MENU, self.on_convert, id=ID_START)
+        self.Bind(wx.EVT_MENU, self.on_cancel, id=ID_STOP)
+        self.Bind(wx.EVT_MENU, self.on_download_models, id=ID_MODELS)
+        self.Bind(wx.EVT_MENU, self.on_change_output, id=ID_OUTDIR)
+        self.Bind(wx.EVT_MENU, self.on_open_output, id=ID_OPENOUT)
+        self.Bind(wx.EVT_MENU, self.on_listen, id=ID_LISTEN)
+        self.Bind(wx.EVT_MENU, self.on_save_audio, id=ID_AUDIO)
+        self.Bind(wx.EVT_MENU, self.on_toggle_speak, id=ID_SPEAK)
+        self.Bind(wx.EVT_MENU, self.on_speech_engines, id=ID_ENGINES)
+        self.Bind(wx.EVT_MENU, self.on_shortcuts, id=ID_SHORTCUTS)
+        self.Bind(wx.EVT_MENU, self.on_about, id=ID_ABOUT)
+
+    def _bind(self):
+        self.add_button.Bind(wx.EVT_BUTTON, self.on_add)
+        self.remove_button.Bind(wx.EVT_BUTTON, self.on_remove)
+        self.convert_button.Bind(wx.EVT_BUTTON, self.on_convert)
+        self.listen_button.Bind(wx.EVT_BUTTON, self.on_listen)
+        self.audio_button.Bind(wx.EVT_BUTTON, self.on_save_audio)
+        self.open_button.Bind(wx.EVT_BUTTON, self.on_open_output)
+        self.change_button.Bind(wx.EVT_BUTTON, self.on_change_output)
+        self.file_list.Bind(wx.EVT_LISTBOX_DCLICK, self.on_convert)
+        self.file_list.Bind(wx.EVT_KEY_DOWN, self._on_list_key)
+        self.Bind(wx.EVT_CHAR_HOOK, self._on_char_hook)
+        self.Bind(wx.EVT_CLOSE, self.on_close)
+
+    def _on_list_key(self, event):
+        if event.GetKeyCode() in (wx.WXK_DELETE, wx.WXK_BACK):
+            self.on_remove(None)
+        elif event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            self.on_convert(None)
+        else:
+            event.Skip()
+
+    def _on_char_hook(self, event):
+        code = event.GetKeyCode()
+        if code == wx.WXK_ESCAPE and self._busy:
+            self.on_cancel(None)
+        elif code == wx.WXK_F5:
+            self.on_convert(None)
+        elif code == wx.WXK_F1:
+            self.on_shortcuts(None)
+        else:
+            event.Skip()
+
+    # ----------------------------------------------------------- announcing
+    def say(self, message, speak=True, focus_status=False):
+        self.status.SetLabel(message)
+        self.log.AppendText(message + "\n")
+        if focus_status:
+            wx.CallAfter(self.status.SetFocus)
+        if speak and self.speak_status:
+            try:
+                self.speaker.speak(message)
+            except Exception:
+                pass
+
+    # ---------------------------------------------------------------- files
+    def add_files(self, paths):
+        added = 0
+        for path in paths:
+            p = Path(path)
+            if p not in self.files:
+                self.files.append(p)
+                self.file_list.Append("%s  (%s)" % (p.name, p.parent.name))
+                added += 1
+        self._update_buttons()
+        return added
+
+    def on_add(self, _event=None):
+        wildcard = "PDF files (*.pdf)|*.pdf|All files (*.*)|*.*"
+        with wx.FileDialog(self, "Choose PDF files", wildcard=wildcard,
+                           style=wx.FD_OPEN | wx.FD_MULTIPLE | wx.FD_FILE_MUST_EXIST) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                self.instructions.SetFocus()
+                return
+            paths = dialog.GetPaths()
+        self.add_files(paths)
+        self.say("%d file%s in the list. %s selected." % (
+            len(self.files), "" if len(self.files) == 1 else "s",
+            self.files[-1].name if self.files else "none"))
+        self.file_list.SetFocus()
+
+    def on_remove(self, _event=None):
+        index = self.file_list.GetSelection()
+        if index == wx.NOT_FOUND or index >= len(self.files):
+            self.say("No file is selected.", focus_status=True)
+            return
+        removed = self.files.pop(index)
+        self.file_list.Delete(index)
+        if self.files:
+            self.file_list.SetSelection(min(index, len(self.files) - 1))
+        self._update_buttons()
+        self.say("Removed %s. %d file%s left." % (
+            removed.name, len(self.files), "" if len(self.files) == 1 else "s"))
+
+    def _update_buttons(self):
+        ready = self.last_output is not None
+        self.convert_button.Enable(bool(self.files) and not self._busy)
+        self.remove_button.Enable(bool(self.files) and not self._busy)
+        self.listen_button.Enable(ready and not self._busy)
+        self.audio_button.Enable(ready and not self._busy)
+        self.open_button.Enable(ready)
+        self.change_button.Enable(not self._busy)
+
+    # --------------------------------------------------------------- output
+    def on_change_output(self, _event=None):
+        with wx.DirDialog(self, "Choose the output folder", defaultPath=str(self.output_dir),
+                          style=wx.DD_DEFAULT_STYLE) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            self.output_dir = Path(dialog.GetPath())
+        self.output_box.SetValue(str(self.output_dir))
+        self.settings["output_dir"] = str(self.output_dir)
+        save_settings(self.settings)
+        self.say("Output folder is %s" % self.output_dir)
+
+    def on_open_output(self, _event=None):
+        target = self.last_output.parent if self.last_output else self.output_dir
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            if os.name == "nt":
+                os.startfile(str(target))  # noqa: S606
+            else:
+                wx.LaunchDefaultApplication(str(target))
+            self.say("Opened %s" % target, speak=False)
+        except Exception as exc:  # noqa: BLE001
+            self.say("Could not open the folder: %s" % exc)
+
+    # --------------------------------------------------------------- models
+    def _check_models(self):
+        """Runs on a worker thread at startup."""
+        if models_present():
+            wx.CallAfter(self.say, "The OCR models are ready. Add a PDF to begin.", False)
+        else:
+            wx.CallAfter(self._offer_models)
+
+    def _offer_models(self):
+        message = (
+            "The OCR engine needs its models before it can read a PDF.\n\n"
+            "They are about %d megabytes, they are downloaded once, and they "
+            "stay on this computer. Nothing is sent anywhere.\n\n"
+            "\u0913\u0938\u0940\u0906\u0930 \u092e\u0949\u0921\u0932 \u0932\u0917\u092d\u0917 "
+            "%d \u092e\u0947\u0917\u093e\u092c\u093e\u0907\u091f \u0915\u0947 \u0939\u0948\u0902, "
+            "\u090f\u0915 \u092c\u093e\u0930 \u0921\u093e\u0909\u0928\u0932\u094b\u0921 "
+            "\u0939\u094b\u0915\u0930 \u0907\u0938\u0940 \u0915\u0902\u092a\u094d\u092f\u0942\u091f\u0930 "
+            "\u092a\u0930 \u0930\u0939\u0924\u0947 \u0939\u0948\u0902\u0964\n\n"
+            "Download them now?" % (MODEL_MB_APPROX, MODEL_MB_APPROX))
+        with wx.MessageDialog(self, message, "OCR models", wx.YES_NO | wx.ICON_QUESTION) as dialog:
+            dialog.SetYesNoLabels("&Download now", "&Not now")
+            answer = dialog.ShowModal()
+        if answer == wx.ID_YES:
+            self.on_download_models()
+        else:
+            self.say("Not downloaded. You can fetch the models later from the "
+                     "Convert menu, Download OCR models.", focus_status=True)
+
+    def on_download_models(self, _event=None):
+        if models_present():
+            self.say("The OCR models are already here. Nothing to download.", focus_status=True)
+            return
+        dialog = ProgressDialog(self, "Downloading the OCR models")
+        self._download_error = None
+
+        def work():
+            try:
+                download_models(progress=lambda fraction, message: wx.CallAfter(
+                    dialog.step, message, fraction),
+                    cancel=lambda: dialog.cancelled)
+            except ConversionCancelled:
+                wx.CallAfter(dialog.step, "Download cancelled.")
+            except ModelError as exc:
+                self._download_error = str(exc)
+                wx.CallAfter(dialog.step, "Download failed.")
+            except Exception as exc:  # noqa: BLE001
+                self._download_error = str(exc)
+                wx.CallAfter(dialog.step, "Download failed.")
+            finally:
+                wx.CallAfter(dialog.EndModal, wx.ID_OK)
+
+        threading.Thread(target=work, daemon=True).start()
+        dialog.ShowModal()
+        dialog.Destroy()
+        if self._download_error:
+            self.say("The OCR models could not be downloaded. %s" % self._download_error,
+                     focus_status=True)
+        elif models_present():
+            self.say("The OCR models are ready. Add a PDF, then press Convert.", focus_status=True)
+        else:
+            self.say("The models are still missing. Press Convert to try again.", focus_status=True)
+
+    # ------------------------------------------------------------ converting
+    def on_convert(self, _event=None):
+        if self._busy:
+            return
+        if not self.files:
+            self.say("Add a PDF first. The Add PDF files button is the first button.", focus_status=True)
+            return
+        if not models_present():
+            self._offer_models()
+            return
+        try:
+            self.output_dir.mkdir(parents=True, exist_ok=True)
+        except Exception as exc:  # noqa: BLE001
+            self.say("The output folder cannot be created: %s" % exc, focus_status=True)
+            return
+
+        self._busy = True
+        self._update_buttons()
+        dialog = ProgressDialog(self, "Converting %d file%s" % (
+            len(self.files), "" if len(self.files) == 1 else "s"))
+        self._progress = dialog
+        files = list(self.files)
+        threading.Thread(target=self._convert_worker, args=(dialog, files), daemon=True).start()
+        dialog.ShowModal()
+        dialog.Destroy()
+        self._progress = None
+
+    def _convert_worker(self, dialog, files):
+        done, failed = [], []
+        options = ConvertOptions(lang=self.settings.get("lang", "hi-IN"))
+        for index, path in enumerate(files, 1):
+            if dialog.cancelled:
+                break
+            output = self.output_dir / (path.stem + ".docx")
+            wx.CallAfter(dialog.step, "File %d of %d: %s" % (index, len(files), path.name))
+
+            def progress(fraction, message, index=index):
+                overall = ((index - 1) + (fraction or 0.0)) / len(files)
+                wx.CallAfter(dialog.step, message, overall)
+
+            try:
+                result = convert_pdf(path, output, options, progress=progress,
+                                     cancel=lambda: dialog.cancelled)
+            except ConversionCancelled:
+                break
+            except (ConversionError, Exception) as exc:  # noqa: BLE001
+                failed.append((path.name, str(exc)))
+                wx.CallAfter(dialog.step, "Failed: %s" % exc)
+                continue
+            done.append(result)
+        wx.CallAfter(self._batch_done, dialog, done, failed)
+
+    def _batch_done(self, dialog, done, failed):
+        self._busy = False
+        if done:
+            self.last_output = done[-1].output_path
+            self._converted = done
+        self._update_buttons()
+        if dialog:
+            dialog.step("Finished")
+            dialog.EndModal(wx.ID_OK)
+
+        parts = []
+        if done:
+            last = done[-1]
+            parts.append("Converted %d file%s. The last one is %s. %s" % (
+                len(done), "" if len(done) == 1 else "s",
+                last.output_path.name, last.summary()))
+        if failed:
+            parts.append("%d file%s could not be converted: %s" % (
+                len(failed), "" if len(failed) == 1 else "s",
+                "; ".join("%s: %s" % (name, error) for name, error in failed)))
+        if not parts:
+            parts.append("Nothing was converted.")
+        self.say(" ".join(parts), focus_status=True)
+        self.gauge.SetValue(100 if done and not failed else 0)
+        if self._automate:
+            wx.CallLater(900, self._capture_and_exit)
+
+    def on_cancel(self, _event=None):
+        if self._progress is not None:
+            self._progress.cancelled = True
+            self.say("Cancelling after the current page.")
+
+    # --------------------------------------------------------------- speech
+    def on_toggle_speak(self, _event=None):
+        self.speak_status = self.speak_item.IsChecked()
+        self.settings["speak_status"] = self.speak_status
+        save_settings(self.settings)
+        self.say("Status announcements are %s." % ("on" if self.speak_status else "off"),
+                 speak=False)
+
+    def on_speech_engines(self, _event=None):
+        with wx.MessageDialog(self, tts.describe(), "Speech engines",
+                              wx.OK | wx.ICON_INFORMATION) as dialog:
+            dialog.ShowModal()
+
+    def on_listen(self, _event=None):
+        if not self.last_output:
+            self.say("Convert a PDF first, then press Listen.", focus_status=True)
+            return
+        dialog = ListenDialog(self, self.last_output, self.speaker)
+        dialog.ShowModal()
+        dialog.Destroy()
+
+    def on_save_audio(self, _event=None):
+        if not self.last_output:
+            self.say("Convert a PDF first, then save the audio.", focus_status=True)
+            return
+        default = str(self.last_output.with_suffix(".wav"))
+        with wx.FileDialog(self, "Save the document as audio", defaultFile=default,
+                           wildcard="WAV audio (*.wav)|*.wav",
+                           style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            target = dialog.GetPath()
+        self.say("Writing the audio file. This can take a while.")
+        text = "\n".join(reader.document_lines(self.last_output))
+
+        def work():
+            try:
+                self.speaker.save_wav(text, target)
+            except Exception as exc:  # noqa: BLE001
+                wx.CallAfter(self.say, "Could not write the audio: %s" % exc, True, True)
+            else:
+                wx.CallAfter(self.say, "Saved the audio to %s" % target, True, True)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # ----------------------------------------------------------------- help
+    def on_shortcuts(self, _event=None):
+        text = (
+            "Ctrl+O  add PDF files\n"
+            "Delete  remove the selected file\n"
+            "Ctrl+Enter  start the conversion\n"
+            "Escape  cancel a conversion in progress\n"
+            "Ctrl+L  listen to the converted document\n"
+            "Ctrl+S  save the document as a WAV audio file\n"
+            "Ctrl+D  change the output folder\n"
+            "Ctrl+Shift+O  open the output folder\n"
+            "F5  start the conversion\n"
+            "F1  this list\n"
+            "Alt  reach the menu bar, then arrow keys\n\n"
+            "The chosen files are a single list: up and down arrows move, "
+            "Enter converts, Delete removes.")
+        with wx.MessageDialog(self, text, "Keyboard shortcuts", wx.OK | wx.ICON_INFORMATION) as dialog:
+            dialog.ShowModal()
+
+    def on_about(self, _event=None):
+        text = (
+            "%s\n\n"
+            "Turns a PDF into a Word file that a screen reader can read properly: "
+            "real headings, real tables, real lists.\n\n"
+            "Everything happens on this computer. There is no account, no cloud "
+            "and no upload. The only time the app uses the internet is when it "
+            "downloads the OCR models, once.\n\n"
+            "This app is free and open source. Source code:\n"
+            "https://github.com/kumawatabhishek755/pdf-to-accessible-word\n\n"
+            "Reading is done by Indra OCR. The app is MIT licensed; the OCR "
+            "models have their own licence, shown in THIRD_PARTY.md in the "
+            "source." % APP_NAME)
+        with wx.MessageDialog(self, text, "About %s" % APP_NAME,
+                              wx.OK | wx.ICON_INFORMATION) as dialog:
+            dialog.ShowModal()
+
+    # ---------------------------------------------------------------- close
+    def on_close(self, _event=None):
+        self.settings["output_dir"] = str(self.output_dir)
+        self.settings["speak_status"] = self.speak_status
+        save_settings(self.settings)
+        try:
+            self.speaker.stop()
+        except Exception:
+            pass
+        self.Destroy()
+
+    # ------------------------------------------------------------ automation
+    def _run_automation(self):
+        self.add_files(self._automate)
+        self.say("Added %d file%s." % (len(self._automate),
+                                       "" if len(self._automate) == 1 else "s"), speak=False)
+        wx.CallLater(400, self.on_convert)
+
+    def _capture_and_exit(self):
+        if self._screenshot:
+            try:
+                capture_window(self, self._screenshot)
+                print("screenshot written to %s" % self._screenshot)
+            except Exception as exc:  # noqa: BLE001
+                print("screenshot failed: %s" % exc)
+        self.Close(True)
+
+
+def capture_window(window, path):
+    """Save what is on screen for this window (works under a virtual display)."""
+    position = window.GetScreenPosition()
+    size = window.GetSize()
+    screen = wx.ScreenDC()
+    bitmap = wx.Bitmap(size.width, size.height)
+    memory = wx.MemoryDC(bitmap)
+    memory.Blit(0, 0, size.width, size.height, screen, position.x, position.y)
+    memory.SelectObject(wx.NullBitmap)
+    bitmap.SaveFile(str(path), wx.BITMAP_TYPE_PNG)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="%s" % APP_NAME)
+    parser.add_argument("--screenshot", default=None,
+                        help="write a PNG of the window and quit (for tests)")
+    parser.add_argument("--automate", nargs="*", default=[],
+                        help="convert these PDFs on start, then quit (for tests)")
+    parser.add_argument("--selftest", action="store_true",
+                        help="import everything, print versions, exit 0")
+    args = parser.parse_args(argv)
+
+    if args.selftest:
+        import json as _json
+
+        from .engine import models_present as _models_present
+
+        print(_json.dumps({
+            "wx": wx.version(),
+            "speech": tts.default_speaker().description,
+            "models_present": _models_present(),
+        }))
+        return 0
+
+    app = wx.App(False)
+    frame = MainFrame(automate=args.automate, screenshot=args.screenshot)
+    frame.Show()
+    app.MainLoop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

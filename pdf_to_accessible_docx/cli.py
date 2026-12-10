@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from .core import ConvertOptions, ConversionError, convert_pdf
 
@@ -52,6 +53,7 @@ def main(argv=None):
     report["output"] = str(result.output_path)
     report["seconds"] = result.seconds
     if args.verify_json:
+        Path(args.verify_json).parent.mkdir(parents=True, exist_ok=True)
         with open(args.verify_json, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=2, ensure_ascii=False)
     print(json.dumps(report, indent=2, ensure_ascii=False))
