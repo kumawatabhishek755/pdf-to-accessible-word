@@ -94,3 +94,35 @@ jobs:
         with:
           name: windows-installer
           path: dist/*.exe
+
+  release:
+    name: publish the installer as a release
+    needs: build-installer
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: dist
+
+      - name: Show what will be published
+        run: ls -l dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: PDF to Accessible Word 1.0.0
+          body: |
+            Windows installer for PDF to Accessible Word 1.0.0.
+
+            Free and open source (MIT). Nothing leaves your computer; the OCR
+            models are downloaded once, on your say-so.
+
+            Built and tested on GitHub's windows-latest runners: the headless
+            tests convert three real PDFs, the packaged exe passes its self
+            test, and this installer wraps that build. It has not been driven by
+            hand on a Windows desktop yet.
+          files: dist/*.exe

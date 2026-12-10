@@ -34,6 +34,14 @@ Escape से कन्वर्ज़न रद्द, F1 से सारे �
 **ज़रूरी बात:** ऐप आपका डेटा कहीं नहीं भेजता। एकमात्र इंटरनेट उपयोग ओसीआर मॉडल
 का एक बार का डाउनलोड है।
 
+**मुफ़्त और ओपन सोर्स:** यह ऐप MIT लाइसेंस के तहत मुफ़्त है, (c) 2026 अभिषेक
+कुमावत। कोई भी इसे इस्तेमाल, बदलाव और बाँट सकता है।
+
+**क्या जाँचा गया है:** विंडोज़ पर हमारी अपनी टेस्टिंग से यह साबित होता है कि
+पैकेज किया हुआ ऐप चलता है और पीडीएफ़ बदलता है। यह नहीं साबित होता कि विंडो असली
+डेस्कटॉप पर कैसी दिखती है, क्योंकि इसे अभी किसी ने हाथ से विंडोज़ पर नहीं
+चलाया। पहली बार चलाते समय इसे जाँच मानिए, वादा नहीं।
+
 ---
 
 ## English
@@ -106,6 +114,21 @@ Optional engines, none bundled, all offline:
   never fetch them itself: install `ptts`, download the model under your own
   Hugging Face account, and point `PHONON_MODEL_DIR` at the folder.
 * **Piper** Hindi voices: also non-commercial. Not bundled for the same reason.
+
+### Free and open source
+
+This app is free software under the MIT licence, (c) 2026 Abhishek Kumawat.
+Anyone can use it, copy it, change it and share it. The licence covers this
+app's own code only, so nothing here restricts what you do with your own Phonon
+or Piper models.
+
+### What the CI proves, and what it does not
+
+The Windows CI job runs the headless tests on real PDFs, builds the app, runs
+the packaged exe's self test, and builds the installer. That proves the packaged
+exe starts and converts on Windows. It does not prove the window looks right on
+a real desktop: nobody has driven this build by hand on a Windows machine yet.
+Treat the first run as a check, not a promise.
 
 ### What is not verified
 

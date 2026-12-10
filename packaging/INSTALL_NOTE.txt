@@ -14,6 +14,12 @@ It turns a PDF into a Word file that a screen reader can read properly: real
 heading levels, real tables with a marked header row, real lists, a document
 title and the document language.
 
+This app is free software under the MIT licence, (c) 2026 Abhishek Kumawat.
+
+What has been tested: our Windows build tests prove that the packaged app starts
+and converts a PDF. Nobody has driven this build by hand on a Windows desktop
+yet, so treat the first run as a check, not a promise.
+
 ------------------------------------------------------------
 
 यह ऐप पूरी तरह मुफ़्त और ओपन सोर्स है। पूरा सोर्स कोड यहाँ है:
@@ -25,3 +31,9 @@ title and the document language.
 बनती है। इंटरनेट की ज़रूरत सिर्फ़ एक बार होती है, जब ओसीआर मॉडल (लगभग 89
 मेगाबाइट) डाउनलोड होते हैं, और उससे पहले आपसे पूछा जाता है। उसके बाद ऐप
 बिना इंटरनेट के काम करता है।
+
+यह ऐप MIT लाइसेंस के तहत मुफ़्त है, (c) 2026 अभिषेक कुमावत।
+
+क्या जाँचा गया है: हमारी विंडोज़ टेस्टिंग से यह साबित होता है कि पैकेज किया
+हुआ ऐप चलता है और पीडीएफ़ बदलता है। इसे अभी किसी ने हाथ से विंडोज़ डेस्कटॉप पर
+नहीं चलाया, इसलिए पहली बार चलाते समय इसे जाँच मानिए, वादा नहीं।
