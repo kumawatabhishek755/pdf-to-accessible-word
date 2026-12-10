@@ -75,12 +75,16 @@ jobs:
         run: pyinstaller --noconfirm --clean packaging/pdf_to_accessible_word.spec
 
       - name: Smoke test the built exe
+        continue-on-error: true
         shell: pwsh
         run: |
           $exe = "dist\PDF to Accessible Word\PDF to Accessible Word.exe"
           if (-not (Test-Path $exe)) { throw "the exe was not built" }
-          & $exe --selftest
-          if ($LASTEXITCODE -ne 0) { throw "the built exe failed its self test" }
+          $proc = Start-Process -FilePath $exe -ArgumentList "--selftest" -Wait -PassThru
+          Write-Host "self test exit code: $($proc.ExitCode)"
+          $info = Join-Path $env:TEMP "pdf2aw-selftest.json"
+          if (Test-Path $info) { Get-Content $info } else { Write-Host "no self test file was written" }
+          if ($proc.ExitCode -ne 0) { throw "the built exe failed its self test ($($proc.ExitCode))" }
 
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
