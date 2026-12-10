@@ -28,3 +28,9 @@ Optional engines, none of them bundled:
 | Piper Hindi voices | **non-commercial** voice licences | not bundled, for the same reason |
 
 None of these weights ship with the installer.
+
+## What the MIT licence covers
+
+The MIT licence in LICENSE covers only this app's own code. It does not cover
+the Indra OCR model weights, which the app downloads separately and which keep
+their own licence (above).
