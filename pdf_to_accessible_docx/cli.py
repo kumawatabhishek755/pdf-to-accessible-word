@@ -33,6 +33,13 @@ def build_parser():
 
 
 def main(argv=None):
+    # A Windows console is not UTF-8 by default; printing Hindi JSON to it
+    # would fail.  Ask for UTF-8 with replacement rather than crashing.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     args = build_parser().parse_args(argv)
 
     def progress(fraction, message):
