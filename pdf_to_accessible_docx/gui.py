@@ -804,11 +804,14 @@ def main(argv=None):
 
         from .engine import models_present as _models_present
 
-        print(_json.dumps({
+        info = {
             "wx": wx.version(),
             "speech": tts.default_speaker().description,
             "models_present": _models_present(),
-        }))
+        }
+        # A windowed build has no stdout at all.
+        if sys.stdout is not None:
+            print(_json.dumps(info, ensure_ascii=False))
         return 0
 
     app = wx.App(False)
