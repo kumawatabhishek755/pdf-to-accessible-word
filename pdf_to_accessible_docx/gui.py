@@ -809,7 +809,15 @@ def main(argv=None):
             "speech": tts.default_speaker().description,
             "models_present": _models_present(),
         }
-        # A windowed build has no stdout at all.
+        # A windowed build has no stdout at all, so also leave a file behind
+        # that a test can read.
+        try:
+            import tempfile
+
+            out = Path(tempfile.gettempdir()) / "pdf2aw-selftest.json"
+            out.write_text(_json.dumps(info, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
         if sys.stdout is not None:
             print(_json.dumps(info, ensure_ascii=False))
         return 0
