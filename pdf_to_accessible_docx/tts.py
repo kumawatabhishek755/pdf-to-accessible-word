@@ -20,6 +20,25 @@ import threading
 from pathlib import Path
 
 
+NO_HINDI_VOICE_TEXT = (
+    "Windows has no Hindi voice installed, so this would read Hindi text in an "
+    "English voice, which is worse than silence. To add one: Settings, Time and "
+    "language, Language and region, Add a language, Hindi, then install its "
+    "speech pack. Or press Phonon model folder and point the app at a Phonon "
+    "Hindi model you already have (its weights are CC BY-NC 4.0).\n"
+    "\u0935\u093f\u0902\u0921\u094b\u091c\u093c \u092e\u0947\u0902 "
+    "\u0939\u093f\u0928\u094d\u0926\u0940 \u0915\u0940 "
+    "\u0906\u0935\u093e\u091c\u093c \u0907\u0902\u0938\u094d\u091f\u0949\u0932 "
+    "\u0928\u0939\u0940\u0902 \u0939\u0948\u0964 \u091c\u094b\u0921\u093c\u0928\u0947 "
+    "\u0915\u0947 \u0932\u093f\u090f: Settings, Time and language, "
+    "Language and region, Add a language, \u0939\u093f\u0928\u094d\u0926\u0940 "
+    "\u091c\u094b\u0921\u093c\u0947\u0902\u0964 \u092f\u093e Phonon model "
+    "folder \u0926\u092c\u093e\u0915\u0930 \u0905\u092a\u0928\u093e Phonon "
+    "\u0939\u093f\u0928\u094d\u0926\u0940 \u092e\u0949\u0921\u0932 "
+    "\u0926\u093f\u0916\u093e\u090f\u0902\u0964"
+)
+
+
 class Speaker:
     """One engine.  speak() must not block the caller for long."""
 
@@ -78,6 +97,49 @@ class SapiSpeaker(Speaker):
             return [v.GetDescription() for v in self._voice.GetVoices()]
         except Exception:
             return []
+
+    # -- voice matching is by language, never by name: Windows 11 offers the
+    #    Hindi voice as "Microsoft Swara", but a user may install any voice.
+    HINDI_LCID = 0x0439
+
+    @staticmethod
+    def _lcid(attribute):
+        try:
+            return int(str(attribute), 16) & 0xFFFF
+        except Exception:
+            return None
+
+    def voice_details(self):
+        details = []
+        try:
+            for voice in self._voice.GetVoices():
+                try:
+                    language = voice.GetAttribute("Language")
+                except Exception:
+                    language = ""
+                details.append({"name": voice.GetDescription(),
+                                "language": language,
+                                "lcid": self._lcid(language)})
+        except Exception:
+            pass
+        return details
+
+    def hindi_voice_name(self):
+        for detail in self.voice_details():
+            if detail["lcid"] == self.HINDI_LCID:
+                return detail["name"]
+        return None
+
+    def select_hindi_voice(self):
+        """Switch to the Hindi voice if Windows has one; return its name."""
+        try:
+            for voice in self._voice.GetVoices():
+                if self._lcid(voice.GetAttribute("Language")) == self.HINDI_LCID:
+                    self._voice.Voice = voice
+                    return voice.GetDescription()
+        except Exception:
+            return None
+        return None
 
     def speak(self, text: str) -> None:
         # 1 = SVSFlagsAsync: return at once, the engine speaks in the background.
@@ -163,6 +225,14 @@ def available_speakers() -> list[Speaker]:
         except Exception:
             pass
     return found
+
+
+def hindi_voice_name():
+    """The installed Hindi voice, if any, whatever it is called."""
+    for speaker in available_speakers():
+        if isinstance(speaker, SapiSpeaker):
+            return speaker.hindi_voice_name()
+    return None
 
 
 def default_speaker() -> Speaker:

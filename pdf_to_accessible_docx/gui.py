@@ -155,16 +155,20 @@ class ListenDialog(wx.Dialog):
         self.text.SetValue("\n\n".join(self.lines))
         sizer.Add(self.text, 1, wx.LEFT | wx.RIGHT | wx.EXPAND, 10)
 
-        row = wx.BoxSizer(wx.HORIZONTAL)
+        # Wrap, so five large buttons never run off the edge of the dialog.
+        row = wx.WrapSizer(wx.HORIZONTAL)
         self.play_button = big(wx.Button(panel, label="&Play\tCtrl+P"))
         self.play_button.SetName("Play")
         self.stop_button = big(wx.Button(panel, label="&Stop\tCtrl+."))
         self.stop_button.SetName("Stop")
         self.save_button = big(wx.Button(panel, label="Save &audio...\tCtrl+S"))
         self.save_button.SetName("Save audio")
+        self.phonon_button = big(wx.Button(panel, label="&Phonon model folder...\tCtrl+Shift+P"))
+        self.phonon_button.SetName("Choose a local Phonon model folder")
         self.close_button = big(wx.Button(panel, id=wx.ID_CLOSE, label="&Close\tEscape"))
         self.close_button.SetName("Close")
-        for button in (self.play_button, self.stop_button, self.save_button, self.close_button):
+        for button in (self.play_button, self.stop_button, self.save_button,
+                       self.phonon_button, self.close_button):
             row.Add(button, 0, wx.RIGHT, 8)
         sizer.Add(row, 0, wx.ALL, 10)
         panel.SetSizer(sizer)
@@ -172,6 +176,7 @@ class ListenDialog(wx.Dialog):
         self.Bind(wx.EVT_BUTTON, self.on_play, self.play_button)
         self.Bind(wx.EVT_BUTTON, self.on_stop, self.stop_button)
         self.Bind(wx.EVT_BUTTON, self.on_save, self.save_button)
+        self.Bind(wx.EVT_BUTTON, self.on_choose_phonon, self.phonon_button)
         self.Bind(wx.EVT_BUTTON, lambda e: self.Close(), self.close_button)
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.play_button.SetFocus()
@@ -181,11 +186,40 @@ class ListenDialog(wx.Dialog):
         if not self.speaker.available:
             self.status.SetLabel("No speech engine is available on this machine.")
             return
-        voices = self.speaker.voices()
+        if isinstance(self.speaker, tts.SapiSpeaker):
+            hindi = self.speaker.select_hindi_voice()
+            if hindi:
+                self.status.SetLabel("Using %s, which speaks Hindi." % hindi)
+                return
+            # Never read Hindi in an English voice without saying so.
+            self.status.SetLabel(tts.NO_HINDI_VOICE_TEXT)
+            self.status.Wrap(700)
+            self.phonon_button.SetFocus()
+            return
         note = "Using %s." % self.speaker.description
+        voices = self.speaker.voices()
         if voices:
             note += " Voices installed: %s." % ", ".join(voices[:6])
         self.status.SetLabel(note)
+
+    def on_choose_phonon(self, _event=None):
+        """Point the app at a local Phonon model folder (never downloads it)."""
+        with wx.DirDialog(self, "Choose the Phonon model folder",
+                          style=wx.DD_DEFAULT_STYLE) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            folder = dialog.GetPath()
+        os.environ["PHONON_MODEL_DIR"] = folder
+        try:
+            speaker = tts.PhononSpeaker(folder)
+        except Exception as exc:  # noqa: BLE001
+            self.status.SetLabel(
+                "Phonon could not start: %s. Install ptts and choose a folder "
+                "that holds the Phonon model files." % exc)
+            return
+        self.speaker = speaker
+        self.status.SetLabel("Using Phonon. Licence: %s" % speaker.licence)
+        self.play_button.SetFocus()
 
     def _speak_current(self):
         if self.index >= len(self.lines):
