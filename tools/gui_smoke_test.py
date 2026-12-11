@@ -6,7 +6,7 @@ matters about the window is what the accessibility layer says about it.  This
 script walks that layer the way a screen reader would, and asserts rather than
 prints.
 
-Two launches, each with a hard deadline of two minutes:
+Two launches, each with a hard deadline:
 
 1. **no OCR models**: the first-run dialog must appear, and "Not now" must be a
    real button that leaves the app usable instead of a hang.
@@ -15,11 +15,18 @@ Two launches, each with a hard deadline of two minutes:
    button is enabled, visible, keyboard focusable, and carries its own shortcut
    in its accessible name.
 
+Before the first launch the exe is asked to describe itself (``--selftest``), so
+a packaged app that cannot start at all says so in one line instead of looking
+like a missing window.  If the main window never appears, the script also asks
+the app to draw itself once (``--screenshot``) and writes every top-level window
+Windows knows about, with its process id, so the cause is visible from the log
+alone.
+
 Every launch is bounded by a watchdog that kills the process, so a hang fails in
 under two minutes instead of burning twenty five.  The UI Automation tree of
 each window is written to the output folder and printed to the log as evidence.
 
-    python tools/gui_smoke_test.py --exe "dist\\PDF to Accessible Word\\PDF to Accessible Word.exe" \
+    python tools/gui_smoke_test.py --exe "dist\\PDF to Accessible Word.exe" \
         --pdf C:\\tmp\\input.pdf --out C:\\tmp\\gui
 """
 
@@ -28,6 +35,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -53,32 +61,78 @@ EXPECTED_BUTTONS = (
 )
 
 
-def write_diagnostics(out_dir):
-    """When a check fails, say what the desktop actually looked like."""
-    lines = ["session: %s" % os.environ.get("SESSIONNAME", "?"),
-             "user: %s" % os.environ.get("USERNAME", "?"),
-             "top level windows UI Automation can see:"]
-    try:
-        from pywinauto import Desktop
-
-        for window in Desktop(backend="uia").windows():
-            try:
-                lines.append("  %r  [%s]" % (window.window_text(),
-                                             window.element.CurrentClassName))
-            except Exception:
-                lines.append("  <unreadable window>")
-    except Exception as exc:  # noqa: BLE001
-        lines.append("  could not list windows: %s" % exc)
-    text = "\n".join(lines)
-    print(text, flush=True)
-    try:
-        (Path(out_dir) / "diagnostics.txt").write_text(text, encoding="utf-8")
-    except Exception:
-        pass
-
-
 class Failed(AssertionError):
     """A check that did not hold.  The message is the report."""
+
+
+# --------------------------------------------------------------- Windows facts
+def win32_windows(pid=None):
+    """Every top-level window Windows knows about: hwnd, pid, title, class, flags.
+
+    UI Automation can be unreadable on a session with no visible desktop, but the
+    Win32 list always answers, so this is what the log falls back to.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    rows = []
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def each(hwnd, _lparam):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if pid is not None and owner.value != pid:
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        title = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, title, length + 1)
+        cls = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, cls, 256)
+        rows.append({"hwnd": int(hwnd), "pid": int(owner.value),
+                     "title": title.value, "class": cls.value,
+                     "visible": bool(user32.IsWindowVisible(hwnd)),
+                     "enabled": bool(user32.IsWindowEnabled(hwnd))})
+        return True
+
+    user32.EnumWindows(proto(each), 0)
+    return rows
+
+
+def window_table(rows, limit=40):
+    lines = []
+    for row in rows[:limit]:
+        lines.append("  hwnd=%-9d pid=%-6d visible=%-5s enabled=%-5s class=%-28s title=%r"
+                     % (row["hwnd"], row["pid"], row["visible"], row["enabled"],
+                        row["class"], row["title"]))
+    if len(rows) > limit:
+        lines.append("  ... %d more" % (len(rows) - limit))
+    return "\n".join(lines)
+
+
+def run_bounded(argv, seconds, log_path):
+    """Run a command with a hard deadline, keeping everything it said."""
+    with open(log_path, "w", encoding="utf-8", errors="replace") as log:
+        try:
+            process = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT)
+        except Exception as exc:  # noqa: BLE001
+            return None, "could not start it: %s" % exc
+        try:
+            code = process.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            return None, "it was still running after %d seconds, so it was killed" % seconds
+        return code, ""
+
+
+def tail(path, lines=40):
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace").strip()
+    except Exception:
+        return ""
+    if not text:
+        return ""
+    return "\n".join(text.splitlines()[-lines:])
 
 
 class Watchdog:
@@ -119,44 +173,74 @@ class Watchdog:
 class Session:
     """One launch: the process, the window, and the checks against it."""
 
-    def __init__(self, exe, label, out_dir, env=None, deadline=LAUNCH_DEADLINE):
-        from pywinauto.application import Application
+    def __init__(self, exe, label, out_dir, env=None, deadline=LAUNCH_DEADLINE,
+                 expect_enabled=True):
+        from pywinauto import Desktop
 
         self.exe = str(exe)
         self.label = label
-        self.out_dir = str(out_dir)
+        self.out_dir = Path(out_dir)
         self.checks = []
         self.tree_paths = []
+        self.expect_enabled = expect_enabled
+        slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
+        self.log_path = self.out_dir / ("app-%s.log" % slug)
         full_env = os.environ.copy()
         full_env.update(env or {})
         print("\n=== %s: launching %s" % (label, self.exe), flush=True)
+        self.log = open(self.log_path, "w", encoding="utf-8", errors="replace")
         self.process = subprocess.Popen([self.exe], cwd=str(Path(self.exe).parent),
-                                        env=full_env)
+                                        env=full_env, stdout=self.log,
+                                        stderr=subprocess.STDOUT)
+        print("  process id %d, its own output goes to %s"
+              % (self.process.pid, self.log_path), flush=True)
         self.watchdog = Watchdog(self.process, deadline, label)
-        self.app = Application(backend="uia")
+        self.desktop = Desktop(backend="uia")
         self.window = None
         self._connect()
 
     # ------------------------------------------------------------- plumbing
+    def log_tail(self, lines=40):
+        text = tail(self.log_path, lines)
+        if not text:
+            return ""
+        return "\n--- what the app printed ---\n%s\n--- end ---" % text
+
     def _connect(self, timeout=90):
+        """Wait for the window itself, and say exactly what was missing."""
         deadline = time.time() + timeout
-        last = None
+        seen = []
         while time.time() < deadline:
             self.watchdog.check()
+            code = self.process.poll()
+            if code is not None:
+                raise Failed("the app exited with code %s before any window "
+                             "appeared.%s" % (code, self.log_tail()))
             try:
-                self.app.connect(path=self.exe, timeout=10)
-                window = self.app.window(title=WINDOW_TITLE)
-                if window.exists(timeout=2):
-                    window.wait("visible ready", timeout=15)
-                    self.window = window
-                    self.record("the window appeared with the title a screen "
-                                "reader announces", WINDOW_TITLE, window.window_text())
-                    return
-            except Exception as exc:  # noqa: BLE001  (not up yet, try again)
-                last = exc
+                seen = win32_windows(self.process.pid)
+            except Exception as exc:  # noqa: BLE001
+                raise Failed("could not list this process's windows: %s" % exc)
+            match = next((row for row in seen if WINDOW_TITLE in (row["title"] or "")), None)
+            if match is not None:
+                self.window = self.desktop.window(handle=match["hwnd"])
+                self.record("the window appears with the title a screen reader announces",
+                            WINDOW_TITLE, "%r (hwnd %d)" % (match["title"], match["hwnd"]))
+                self.record("the window is shown on the desktop", "visible",
+                            match["visible"], ok=match["visible"])
+                if self.expect_enabled:
+                    self.record("the window answers, so it is not hung", "enabled",
+                                match["enabled"], ok=match["enabled"])
+                try:
+                    said = self.window.window_text()
+                except Exception as exc:  # noqa: BLE001
+                    raise Failed("the window is there but UI Automation cannot read "
+                                 "it: %s" % exc)
+                self.record("UI Automation reads the window's name", WINDOW_TITLE, said)
+                return
             time.sleep(1.0)
-        raise Failed("the window titled %r never appeared within %d seconds "
-                     "(last error: %s)" % (WINDOW_TITLE, timeout, last))
+        raise Failed("no window titled %r appeared within %d seconds. This process "
+                     "made these windows:\n%s%s"
+                     % (WINDOW_TITLE, timeout, window_table(seen) or "  (none)", self.log_tail()))
 
     def record(self, name, expected, actual, ok=True):
         self.checks.append({"check": name, "expected": str(expected),
@@ -169,7 +253,7 @@ class Session:
             raise Failed("%s: expected %s, got %s" % (name, expected, actual))
 
     def dump(self, window, name):
-        path = Path(self.out_dir) / ("uia-tree-%s.txt" % name)
+        path = self.out_dir / ("uia-tree-%s.txt" % name)
         try:
             window.print_control_identifiers(filename=str(path))
             self.tree_paths.append(str(path))
@@ -194,6 +278,15 @@ class Session:
             return [t.window_text() for t in window.descendants(control_type="Text")]
         except Exception:
             return []
+
+    def focus(self, window=None):
+        """Put the keyboard on the window, and say so if the desktop refuses."""
+        window = window or self.window
+        try:
+            window.set_focus()
+            return None
+        except Exception as exc:  # noqa: BLE001
+            return exc
 
     def focused(self):
         """What the accessibility layer says has the keyboard focus."""
@@ -226,11 +319,13 @@ class Session:
         while time.time() < deadline:
             self.watchdog.check()
             try:
-                dialog = (self.app.window(title_re=title_re) if title_re
-                          else self.app.window(title=title))
-                if dialog.exists(timeout=2):
-                    dialog.wait("visible ready", timeout=10)
-                    return dialog
+                if title_re:
+                    spec = self.desktop.window(title_re=title_re,
+                                               process=self.process.pid)
+                else:
+                    spec = self.desktop.window(title=title, process=self.process.pid)
+                if spec.exists(timeout=1):
+                    return spec
             except Exception:
                 pass
             time.sleep(0.4)
@@ -251,8 +346,13 @@ class Session:
                 self.process.kill()
             except Exception:
                 pass
+        try:
+            self.log.close()
+        except Exception:
+            pass
 
 
+# --------------------------------------------------------------------- checks
 def check_buttons(session):
     """Every button: named, enabled, focusable, and carrying its shortcut."""
     window = session.window
@@ -290,7 +390,11 @@ def check_buttons(session):
 def walk_with_tab(session):
     """Tab through the window and record what the focus lands on."""
     window = session.window
-    window.set_focus()
+    problem = session.focus(window)
+    if problem is not None:
+        session.record("the desktop lets a test put the keyboard on the window",
+                       "the window takes the focus", problem, ok=False)
+        return []
     seen = []
     for _ in range(24):
         window.type_keys("{TAB}", pause=0.05)
@@ -345,7 +449,7 @@ def phase_real_use(session, pdf_path, out_dir):
     # No first-run dialog here: the models are on this machine.
     left_over = None
     try:
-        candidate = session.app.window(title="OCR models")
+        candidate = session.desktop.window(title="OCR models", process=session.process.pid)
         if candidate.exists(timeout=2):
             left_over = candidate
     except Exception:
@@ -355,7 +459,10 @@ def phase_real_use(session, pdf_path, out_dir):
                         "none" if left_over is None else "it appeared again")
 
     # F1: the shortcut list.
-    window.set_focus()
+    problem = session.focus(window)
+    if problem is not None:
+        raise Failed("the desktop will not give the keyboard to the window, so no "
+                     "shortcut can be pressed: %s" % problem)
     window.type_keys("{F1}", pause=0.05)
     help_dialog = session.wait_for_window("Keyboard shortcuts", timeout=20)
     help_text = " ".join(session.texts(help_dialog))
@@ -370,7 +477,7 @@ def phase_real_use(session, pdf_path, out_dir):
     time.sleep(0.8)
 
     # Ctrl+O: the file dialog, then a real file through it.
-    window.set_focus()
+    session.focus(window)
     window.type_keys("^o", pause=0.05)
     file_dialog = session.wait_for_window("Choose PDF files", timeout=20)
     session.dump(file_dialog, "ctrl-o-file-dialog")
@@ -402,7 +509,7 @@ def phase_real_use(session, pdf_path, out_dir):
                    "1 file in the list")
 
     # Ctrl+Enter: a real conversion, watched while it happens.
-    window.set_focus()
+    session.focus(window)
     window.type_keys("^{ENTER}", pause=0.05)
     progress = session.wait_for_window("Converting 1 file", timeout=30)
     session.dump(progress, "conversion-progress")
@@ -447,6 +554,97 @@ def phase_real_use(session, pdf_path, out_dir):
     session.dump(window, "main-window-after-conversion")
 
 
+# ---------------------------------------------------------------- diagnostics
+def preflight_selftest(exe, out_dir):
+    """Ask the exe to describe itself, so a broken package fails in one line."""
+    log_path = Path(out_dir) / "selftest.log"
+    report_path = Path(os.environ.get("TEMP", Path.home())) / "pdf2aw-selftest.json"
+    try:
+        report_path.unlink()
+    except Exception:
+        pass
+    code, problem = run_bounded([str(exe), "--selftest"], 120, str(log_path))
+    info = None
+    try:
+        info = json.loads(report_path.read_text(encoding="utf-8"))
+    except Exception:
+        info = None
+    print("\n--- the exe describes itself: exit %r %s" % (code, problem), flush=True)
+    print("    %r" % (info,), flush=True)
+    said = tail(log_path)
+    if said:
+        print(said, flush=True)
+    if code != 0:
+        raise Failed("the packaged app cannot start on this machine: --selftest "
+                     "returned %r (%s).%s"
+                     % (code, problem or "no error text",
+                        ("\n--- what it printed ---\n%s\n--- end ---" % said) if said else ""))
+    if info is None:
+        raise Failed("--selftest ran but left no description behind, so the window "
+                     "cannot be trusted to start")
+    return info
+
+
+def screenshot_probe(exe, out_dir):
+    """Ask the app to draw itself once, for when UI Automation sees nothing."""
+    target = Path(out_dir) / "screenshot.png"
+    log_path = Path(out_dir) / "screenshot.log"
+    code, problem = run_bounded([str(exe), "--screenshot", str(target)], 120,
+                                str(log_path))
+    drew = target.exists() and target.stat().st_size > 0
+    print("\n--- asking the app to draw its own window: exit %r %s, png %s"
+          % (code, problem, ("%d bytes" % target.stat().st_size) if drew else "missing"),
+          flush=True)
+    said = tail(log_path)
+    if said:
+        print(said, flush=True)
+    return {"exit": code, "problem": problem, "png": str(target) if drew else "",
+            "bytes": target.stat().st_size if drew else 0}
+
+
+def write_diagnostics(out_dir, pid=None, extra=""):
+    """When a check fails, say what the desktop actually looked like."""
+    lines = ["session: %s" % os.environ.get("SESSIONNAME", ""),
+             "user: %s" % os.environ.get("USERNAME", "?"),
+             "windir session id: %s" % os.environ.get("SESSIONID", ""),
+             "",
+             "top level windows Windows knows about:"]
+    try:
+        lines.append(window_table(win32_windows()))
+    except Exception as exc:  # noqa: BLE001
+        lines.append("  could not list windows: %s" % exc)
+    if pid is not None:
+        lines.append("")
+        lines.append("windows made by the app (pid %d):" % pid)
+        try:
+            mine = win32_windows(pid)
+            lines.append(window_table(mine) if mine else "  (none)")
+        except Exception as exc:  # noqa: BLE001
+            lines.append("  could not list them: %s" % exc)
+    lines.append("")
+    lines.append("top level windows UI Automation can see:")
+    try:
+        from pywinauto import Desktop
+
+        for window in Desktop(backend="uia").windows():
+            try:
+                lines.append("  %r  [%s]" % (window.window_text(),
+                                             window.element.CurrentClassName))
+            except Exception:
+                lines.append("  <unreadable window>")
+    except Exception as exc:  # noqa: BLE001
+        lines.append("  could not list windows: %s" % exc)
+    if extra:
+        lines.append("")
+        lines.append(extra)
+    text = "\n".join(lines)
+    print(text, flush=True)
+    try:
+        (Path(out_dir) / "diagnostics.txt").write_text(text, encoding="utf-8")
+    except Exception:
+        pass
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--exe", required=True, help="the packaged exe to drive")
@@ -480,11 +678,13 @@ def main(argv=None):
     failure = None
     session = None
     try:
+        report["selftest"] = preflight_selftest(exe, out_dir)
+
         # Phase 1: no models at all, so the first-run dialog has to appear.
         empty_cache = out_dir / "empty-hf-cache"
         empty_cache.mkdir(parents=True, exist_ok=True)
         session = Session(exe, "first run, no OCR models", out_dir,
-                          env={"HF_HOME": str(empty_cache)})
+                          env={"HF_HOME": str(empty_cache)}, expect_enabled=False)
         phase_first_run(session)
         report["checks"] += session.checks
         report["trees"] += session.tree_paths
@@ -504,7 +704,9 @@ def main(argv=None):
         print("\nFAILED: %s" % exc, flush=True)
         if not isinstance(exc, Failed):
             traceback.print_exc()
-        write_diagnostics(out_dir)
+        report["screenshot_probe"] = screenshot_probe(exe, out_dir)
+        write_diagnostics(out_dir, pid=session.process.pid if session else None,
+                          extra=(session.log_tail() if session else ""))
     finally:
         if session is not None:
             session.close()
@@ -516,12 +718,16 @@ def main(argv=None):
     path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
 
     passed = sum(1 for check in report["checks"] if check["ok"])
+    failed = len(report["checks"]) - passed
     print("\n%d checks passed, %d failed, %.1f seconds. Evidence in %s"
-          % (passed, len(report["checks"]) - passed, report["seconds"], out_dir),
-          flush=True)
+          % (passed, failed, report["seconds"], out_dir), flush=True)
     if failure is not None:
         if isinstance(failure, Failed):
             print("\nThe window is not usable yet: %s" % failure, flush=True)
+        return 1
+    if failed:
+        print("\nEvery step ran, but %d check%s did not hold." % (failed, "" if failed == 1 else "s"),
+              flush=True)
         return 1
     return 0
 

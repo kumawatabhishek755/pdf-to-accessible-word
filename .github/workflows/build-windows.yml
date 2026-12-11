@@ -145,7 +145,7 @@ jobs:
     # and the release waits for this job, so a broken window cannot be published.
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: write
     env:
@@ -180,6 +180,9 @@ jobs:
           "python: $(python --version 2>&1)" | Out-File C:\tmp\gui\env.txt -Encoding UTF8
           python -m pip list 2>&1 | Out-File C:\tmp\gui\env.txt -Append -Encoding UTF8
           "session: $env:SESSIONNAME  user: $env:USERNAME" | Out-File C:\tmp\gui\env.txt -Append -Encoding UTF8
+          "session id: $((Get-Process -Id $PID).SessionId)  interactive: $([Environment]::UserInteractive)" |
+            Out-File C:\tmp\gui\env.txt -Append -Encoding UTF8
+          (qwinsta 2>&1 | Out-String) | Out-File C:\tmp\gui\env.txt -Append -Encoding UTF8
           "dist tree:" | Out-File C:\tmp\gui\env.txt -Append -Encoding UTF8
           Get-ChildItem dist -Recurse -Depth 2 -ErrorAction SilentlyContinue |
             Select-Object FullName, Length | Out-File C:\tmp\gui\env.txt -Append -Encoding UTF8
@@ -215,17 +218,24 @@ jobs:
 
       - name: Publish the evidence on a branch, where a link can reach it
         if: always()
+        continue-on-error: true
         shell: pwsh
         run: |
+          # This step is a convenience, never the reason a build fails, so every
+          # command reports and carries on.
+          $ErrorActionPreference = "Continue"
+          git config --global --add safe.directory (Get-Location).Path
           git config user.name "build bot"
           git config user.email "build@users.noreply.github.com"
           git checkout -B ci-uia-evidence
           New-Item -ItemType Directory -Force -Path docs/uia | Out-Null
-          Copy-Item C:\tmp\gui\* docs/uia\ -Recurse -Force -ErrorAction SilentlyContinue
+          Copy-Item -Path C:\tmp\gui\* -Destination docs/uia\ -Recurse -Force -ErrorAction Continue
           Get-ChildItem docs/uia | Select-Object Name, Length
-          git add docs/uia
-          git commit -m "UI Automation evidence from the Windows runner" || echo "nothing changed"
+          git add -A docs/uia
+          git commit -m "UI Automation evidence from the Windows runner"
+          "commit exit: $LASTEXITCODE"
           git push --force origin ci-uia-evidence
+          "push exit: $LASTEXITCODE"
 
       - name: Fail the job when the window is not usable
         if: always()
@@ -235,6 +245,9 @@ jobs:
           if (Test-Path C:\tmp\gui\report.json) {
             $report = Get-Content C:\tmp\gui\report.json -Raw -Encoding UTF8 | ConvertFrom-Json
             $ok = [bool]$report.ok
+            $bad = @($report.checks | Where-Object { -not $_.ok })
+            "checks: $($report.checks.Count), did not hold: $($bad.Count)"
+            $bad | ForEach-Object { "  FAIL: $($_.check): expected $($_.expected), got $($_.actual)" }
             if (-not $ok) { Write-Host "the test said: $($report.failure)" }
           } else {
             Write-Host "no report.json was written: the test never got as far as starting the app"
