@@ -626,10 +626,7 @@ jobs:
               program, so the whole folder can be moved to another PC or carried
               on a pen drive.
 
-            The installer is not code-signed, so Windows will say "Windows
-            protected your PC" when you run it. Click **More info**, then **Run
-            anyway**. That warning is about the missing signature, not about the
-            file. The same applies to the exe inside the zip.
+            Unsigned, so Windows will ask; choose More info, then Run anyway.
 
             Free and open source (MIT). Nothing leaves your computer: the PDF is
             read here, the Word file is written here, and the only internet use
