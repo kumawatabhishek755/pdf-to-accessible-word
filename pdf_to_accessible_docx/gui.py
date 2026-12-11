@@ -928,6 +928,25 @@ def capture_window(window, path):
     bitmap.SaveFile(str(path), wx.BITMAP_TYPE_PNG)
 
 
+def stop_progress_monitor():
+    """Stop the progress-bar monitor thread, which outlives the window.
+
+    tqdm, which the model downloader brings in, starts a global monitor thread
+    the first time a progress bar is made, even one that never draws anything.
+    A windowed build has no console for it to write to, and it was still there
+    after the window had gone, holding the process open.
+    """
+    try:
+        import tqdm.monitor as tqdm_monitor
+
+        running = getattr(tqdm_monitor, "_monitor", None)
+        if running is not None:
+            running.exit()
+            trace("app: stopped the progress monitor")
+    except Exception as exc:  # noqa: BLE001
+        trace("app: the progress monitor would not stop: %r" % (exc,))
+
+
 def dump_threads():
     """Write down every thread and where it is, for a run that will not end."""
     import traceback
@@ -1008,6 +1027,7 @@ def main(argv=None):
     frame.Show()
     app.MainLoop()
     trace("app: the main loop returned")
+    stop_progress_monitor()
     if frame.automated:
         # A test run must always end.  Whoever started it is waiting on the exit
         # code, and there is nobody in front of the window to close it, so

@@ -293,7 +293,9 @@ jobs:
           Expand-Archive -Path zip\PDF-to-Accessible-Word-Portable-Windows.zip -DestinationPath C:\tmp\pen -Force
           Get-ChildItem "C:\tmp\pen" | Select-Object Name
           if (-not (Test-Path "C:\tmp\pen\PDF to Accessible Word\portable.flag")) { throw "portable.flag is missing" }
-          Copy-Item tests\fixtures\structured_en.pdf C:\tmp\pen\input.pdf -Force
+          # A scanned page, not one with a text layer: a text-layer PDF needs no
+          # OCR models, and then this check proves nothing about them.
+          Copy-Item tests\fixtures\hindi_scan.pdf C:\tmp\pen\input.pdf -Force
 
       - name: The self test must say it is portable and where its data lives
         shell: pwsh
@@ -388,6 +390,14 @@ jobs:
           $root = "C:\tmp\pen\PDF to Accessible Word"
           $hub = Join-Path $root "data\models\hub\models--datalab-to--indra-ocr"
           if (-not (Test-Path $hub)) { throw "the OCR models were not downloaded into the portable data folder" }
+          # The folder alone proves nothing: the library creates an empty shell the
+          # first time it looks.  The weight files are what a conversion needs.
+          $weights = @(Get-ChildItem $hub -Recurse -File -Include det.onnx, rec.onnx -ErrorAction SilentlyContinue)
+          $mb = if ($weights.Count) { [math]::Round((($weights | Measure-Object Length -Sum).Sum / 1MB), 1) } else { 0 }
+          if ($weights.Count -lt 2 -or $mb -lt 50) {
+            throw "the OCR model files are not really in the portable folder: $($weights.Count) weight files, $mb MB"
+          }
+          Write-Host "the models are here: $($weights.Count) weight files, $mb MB"
           Write-Host "models are here:"; Get-ChildItem $hub -Recurse -File | Select-Object -First 5 FullName
           if (-not (Test-Path (Join-Path $root "data\settings.json"))) { throw "the settings were not written beside the exe" }
           Get-Content (Join-Path $root "data\settings.json") -Encoding UTF8

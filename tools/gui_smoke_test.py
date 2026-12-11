@@ -174,13 +174,14 @@ class Session:
     """One launch: the process, the window, and the checks against it."""
 
     def __init__(self, exe, label, out_dir, env=None, deadline=LAUNCH_DEADLINE,
-                 expect_enabled=True):
+                 expect_enabled=True, quit_notes=None):
         from pywinauto import Desktop
 
         self.exe = str(exe)
         self.label = label
         self.out_dir = Path(out_dir)
         self.checks = []
+        self.quit_notes = quit_notes if quit_notes is not None else []
         self.tree_paths = []
         self.expect_enabled = expect_enabled
         slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
@@ -387,13 +388,25 @@ class Session:
                 self.window.close()
         except Exception:
             pass
+        # Whether the app really goes away when its window is closed.  Not a
+        # pass/fail check yet: it is written down, and read from the evidence.
+        started = time.time()
+        ended = None
         try:
             self.process.wait(timeout=15)
+            ended = round(time.time() - started, 1)
         except Exception:
             try:
                 self.process.kill()
             except Exception:
                 pass
+        note = ("the process ended by itself %.1f seconds after its window was closed"
+                % ended) if ended is not None else \
+               "still running 15 seconds after its window was closed, so it was killed"
+        self.quit_notes.append({"launch": self.label, "exit_code": self.process.returncode,
+                                "seconds_to_quit": ended, "note": note})
+        print("  window closed: %s (exit code %r)" % (note, self.process.returncode),
+              flush=True)
         try:
             self.log.close()
         except Exception:
@@ -774,6 +787,7 @@ def main(argv=None):
     started = time.time()
     report = {"exe": str(exe), "pdf": str(pdf), "checks": [], "trees": [],
               "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    quit_notes = []
     failure = None
     session = None
     try:
@@ -783,7 +797,8 @@ def main(argv=None):
         empty_cache = out_dir / "empty-hf-cache"
         empty_cache.mkdir(parents=True, exist_ok=True)
         session = Session(exe, "first run, no OCR models", out_dir,
-                          env={"HF_HOME": str(empty_cache)}, expect_enabled=False)
+                          env={"HF_HOME": str(empty_cache)}, expect_enabled=False,
+                          quit_notes=quit_notes)
         phase_first_run(session)
         report["checks"] += session.checks
         report["trees"] += session.tree_paths
@@ -791,7 +806,8 @@ def main(argv=None):
         session = None
 
         # Phase 2: models in place, the real work.
-        session = Session(exe, "real use, OCR models in place", out_dir)
+        session = Session(exe, "real use, OCR models in place", out_dir,
+                          quit_notes=quit_notes)
         phase_real_use(session, pdf, out_dir / "output")
         report["checks"] += session.checks
         report["trees"] += session.tree_paths
@@ -809,6 +825,8 @@ def main(argv=None):
     finally:
         if session is not None:
             session.close()
+
+    report["quit"] = quit_notes
 
     report["seconds"] = round(time.time() - started, 1)
     report["ok"] = failure is None
