@@ -572,7 +572,19 @@ def phase_real_use(session, pdf_path, out_dir):
     # A one page conversion can be over in two seconds, and every UI Automation
     # call costs a round trip, so this reads the step list as fast as the
     # desktop answers instead of sleeping between samples.
-    list_box = progress.child_window(auto_id="-31960", control_type="List")
+    # The list of steps is the only list in the progress dialog. wx numbers its
+    # controls per build, so find it by type first and fall back to the id.
+    list_box = None
+    for attempt in (dict(control_type="List"), dict(auto_id="-31960", control_type="List")):
+        try:
+            candidate = progress.child_window(**attempt)
+            if candidate.exists(timeout=2):
+                list_box = candidate
+                break
+        except Exception:
+            continue
+    if list_box is None:
+        raise Failed("the progress window has no list of steps to read")
     snapshots = []
     steps = []
     misses = 0
