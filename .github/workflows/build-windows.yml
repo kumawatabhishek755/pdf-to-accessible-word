@@ -261,13 +261,9 @@ jobs:
           if (-not $ok) { throw "the window did not pass its UI Automation checks; the evidence is on the ci-uia-evidence branch" }
 
   portable-zip-check:
-    name: extract the portable zip and use it like a pen drive copy (diagnostic - does not fail the run yet)
+    name: extract the portable zip and use it like a pen drive copy
     needs: build-installer
     runs-on: windows-latest
-    # While this check is being made reliable, a red run would send the owner a
-    # failure email every push for a job that publishes nothing.  The job still
-    # reports, the run stays green, and this line comes off when the fix lands.
-    continue-on-error: true
     # The conversion inside waits up to 25 minutes for a busy runner, so the
     # job itself has to allow for that and the steps around it.
     timeout-minutes: 40
@@ -544,7 +540,7 @@ jobs:
 
   release:
     name: publish the installer and the portable zip
-    needs: [build-installer, windows-gui-uia, models-download-guard]
+    needs: [build-installer, windows-gui-uia, models-download-guard, portable-zip-check]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
