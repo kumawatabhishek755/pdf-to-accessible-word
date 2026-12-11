@@ -377,14 +377,22 @@ jobs:
             are asked about first. Source:
             https://github.com/kumawatabhishek755/pdf-to-accessible-word
 
-            What is tested on GitHub's windows-latest runners: the headless
-            tests convert four real PDFs; the packaged exe passes its self test;
-            the extracted portable zip is run and converts a PDF with its models
-            in its own folder; and the window is driven through UI Automation -
-            every button, F1, Ctrl+O, Ctrl+Enter, the live status during a
-            conversion - so the accessibility tree a screen reader reads is
-            checked, not assumed. Nobody has yet driven it by hand with NVDA on
-            a real desktop.
+            Tested before this release was published, on GitHub's
+            `windows-latest` runners: the headless tests convert four real PDFs;
+            the packaged exe passes its self test; the extracted portable zip is
+            run with no installation and converts a PDF with its own models in
+            its own folder; and the window is driven on a real Windows desktop
+            through UI Automation, the same accessibility tree a screen reader
+            reads - 37 checks covering every button and its shortcut, all seven
+            tab stops, F1, Ctrl+O, Ctrl+Enter, the first-run model dialog, the
+            live status through a whole conversion and a real .docx written.
+            The release is published only after those checks pass.
+
+            **Known limits:** stock Windows has no Hindi voice, so Listen says so
+            in Hindi and English instead of reading Hindi in an English voice
+            (adding Hindi under Settings, Time and language, Language and region
+            gives it one). Tables with merged cells or multi-level headers can
+            lose their structure.
           files: |
             dist/*.exe
             dist/*.zip
