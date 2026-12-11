@@ -16,6 +16,21 @@ No account, no cloud, nothing uploaded.
 सूचियाँ, दस्तावेज़ का शीर्षक और दस्तावेज़ की भाषा। सब कुछ आपके कंप्यूटर पर ही
 होता है। कोई अकाउंट नहीं, कोई क्लाउड नहीं, कुछ भी अपलोड नहीं होता।
 
+**डाउनलोड**
+
+इंस्टॉलर यहाँ से डाउनलोड कीजिए:
+
+    https://github.com/kumawatabhishek755/pdf-to-accessible-word/releases/download/v1.0.0/PDF-to-Accessible-Word-Setup-1.0.0.exe
+
+सारे रिलीज़: https://github.com/kumawatabhishek755/pdf-to-accessible-word/releases
+
+इंस्टॉलर पर हस्ताक्षर (code sign) नहीं हैं, इसलिए विंडोज़ "Windows protected
+your PC" दिखाएगा। **More info** दबाइए, फिर **Run anyway** दबाइए। यह चेतावनी
+हस्ताक्षर की कमी के बारे में है, फ़ाइल के बारे में नहीं।
+
+अगर आप खुद बनाना चाहें, तो हर सफल CI रन की Actions टैब पर ऐप फ़ोल्डर और
+इंस्टॉलर आर्टिफ़ैक्ट के रूप में भी रहते हैं; वह वैकल्पिक रास्ता है।
+
 **कैसे चलाएँ**
 
 1. इंस्टॉलर चलाइए। फिर स्टार्ट मेन्यू से "PDF to Accessible Word" खोलिए।
@@ -80,8 +95,20 @@ GitHub रनर पर की गई और वह अटक गई, क्य�
 
 ### Install
 
-Download the installer from the repository's **Actions** tab (the
-`windows-installer` artifact), run it, and start the app from the Start menu.
+Download and run the installer:
+
+    https://github.com/kumawatabhishek755/pdf-to-accessible-word/releases/download/v1.0.0/PDF-to-Accessible-Word-Setup-1.0.0.exe
+
+All releases: https://github.com/kumawatabhishek755/pdf-to-accessible-word/releases
+
+Windows will show "Windows protected your PC" when you run it, because the
+installer is not code-signed. Click **More info**, then **Run anyway**. That
+warning is about the missing signature, not about the file.
+
+Then start "PDF to Accessible Word" from the Start menu. If you would rather
+build it yourself, every green CI run also leaves the raw app folder and the
+installer as artifacts on the Actions tab; that is the fallback, not the normal
+way in.
 
 ### Build from source
 
