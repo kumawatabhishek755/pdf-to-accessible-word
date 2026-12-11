@@ -30,11 +30,11 @@ account, no cloud, nothing uploaded.
 
 1. इंस्टॉलर (सामान्य तरीका)। स्टार्ट मेन्यू में ऐप जुड़ जाता है:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.3/PDF-to-Accessible-Word-Setup-1.0.3.exe
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.4/PDF-to-Accessible-Word-Setup-1.0.4.exe
 
 2. पोर्टेबल ज़िप (इंस्टॉल किए बिना)। ज़िप खोलिए और अंदर की exe चलाइए:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.3/PDF-to-Accessible-Word-Portable-Windows.zip
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.4/PDF-to-Accessible-Word-Portable-Windows.zip
 
 सारे रिलीज़: https://github.com/saralhq/pdf-to-accessible-word/releases
 
@@ -152,11 +152,11 @@ Two downloads. Pick one.
 
 **The installer**, which adds a Start menu entry:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.3/PDF-to-Accessible-Word-Setup-1.0.3.exe
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.4/PDF-to-Accessible-Word-Setup-1.0.4.exe
 
 **The portable zip**, which needs no installation:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.3/PDF-to-Accessible-Word-Portable-Windows.zip
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.4/PDF-to-Accessible-Word-Portable-Windows.zip
 
 All releases: https://github.com/saralhq/pdf-to-accessible-word/releases
 

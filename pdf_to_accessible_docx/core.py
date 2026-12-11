@@ -45,12 +45,17 @@ class ConvertResult:
     def summary(self) -> str:
         r = self.report
         heads = ", ".join("Heading %d: %d" % (k, v) for k, v in sorted(r.get("headings", {}).items()))
-        text = ("%d page%s. %s. %d list item%s. %d table%s. Language %s."
+        seen = r.get("languages_seen") or {}
+        if len(seen) > 1:
+            language = "Languages %s" % " and ".join(sorted(seen))
+        else:
+            language = "Language %s" % (r.get("language") or "unset")
+        text = ("%d page%s. %s. %d list item%s. %d table%s. %s."
                 % (self.pages, "" if self.pages == 1 else "s",
                    heads or "No headings found",
                    r.get("list_paragraphs", 0), "" if r.get("list_paragraphs") == 1 else "s",
                    r.get("tables", 0), "" if r.get("tables") == 1 else "s",
-                   r.get("language") or "unset"))
+                   language))
         dropped = r.get("furniture_dropped") or 0
         if dropped:
             text += (" %d page header or footer block%s left out; turn on Keep page "
@@ -203,12 +208,29 @@ def verify_docx(path) -> dict:
         if t._tbl.tblPr.find(qn("w:tblCaption")) is not None:
             captions += 1
 
-    lang = None
+    style_lang = None
     rpr = doc.styles["Normal"].element.find(qn("w:rPr"))
     if rpr is not None:
         el = rpr.find(qn("w:lang"))
         if el is not None:
-            lang = el.get(qn("w:bidi")) or el.get(qn("w:val"))
+            style_lang = el.get(qn("w:bidi")) or el.get(qn("w:val"))
+
+    # What the runs really carry.  With language detection the style says one
+    # thing and the paragraphs say another, and it is the paragraphs a screen
+    # reader reads, so that is what the result must report.
+    run_langs = collections.Counter()
+    for p in doc.paragraphs:
+        for run in p.runs:
+            el = run._r.find(qn("w:rPr"))
+            if el is None:
+                continue
+            el = el.find(qn("w:lang"))
+            if el is None:
+                continue
+            value = el.get(qn("w:val"))
+            if value:
+                run_langs[value] += len(run.text or "")
+    lang = run_langs.most_common(1)[0][0] if run_langs else style_lang
 
     heading_styles = set()
     for name in ("Heading 1", "Heading 2", "Heading 3"):
@@ -227,5 +249,6 @@ def verify_docx(path) -> dict:
         "tables_with_caption": captions,
         "title": doc.core_properties.title,
         "language": lang,
+        "languages_seen": dict(run_langs),
         "heading_styles_defined": sorted(heading_styles),
     }

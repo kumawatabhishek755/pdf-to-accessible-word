@@ -188,6 +188,45 @@ def test_detect_tags_each_paragraph_in_its_own_language():
     assert "detect" not in xml and "detect" not in styles, "the word detect was written as a language"
 
 
+def test_a_progress_window_that_is_already_closed_does_not_raise():
+    from pdf_to_accessible_docx.gui_helpers import step_dialog
+
+    class Closed:
+        def step(self, text, fraction=None):
+            raise RuntimeError("wrapped C/C++ object of type ProgressDialog has been deleted")
+
+    step_dialog(Closed(), "Read page 2 of 200")  # must not raise
+
+    class Open:
+        def __init__(self):
+            self.seen = []
+
+        def step(self, text, fraction=None):
+            self.seen.append((text, fraction))
+
+    open_dialog = Open()
+    step_dialog(open_dialog, "Read page 2 of 200", 0.4)
+    assert open_dialog.seen == [("Read page 2 of 200", 0.4)]
+
+
+def test_the_reported_language_is_the_one_the_text_carries():
+    from docx import Document
+
+    from pdf_to_accessible_docx.core import verify_docx
+    from pdf_to_accessible_docx.docxwriter import build_docx
+
+    out = _tmp() / "mixed.docx"
+    build_docx([("para", "This is an English sentence with more words in it."),
+                ("para", "यह हिंदी में लिखा एक छोटा वाक्य है।")], out, "t", lang="detect")
+    report = verify_docx(out)
+    assert report["languages_seen"].get("en-US"), report["languages_seen"]
+    assert report["languages_seen"].get("hi-IN"), report["languages_seen"]
+    assert report["language"] == "en-US", report["language"]
+
+    result = ConvertResult(output_path=out, pages=1, title="t", report=report)
+    assert "Languages en-US and hi-IN" in result.summary(), result.summary()
+
+
 def test_settings_are_written_atomically():
     from pdf_to_accessible_docx import paths, settings
 

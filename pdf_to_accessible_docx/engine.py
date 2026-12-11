@@ -108,7 +108,8 @@ def download_models(progress=None, cancel=None) -> Path:
     """Fetch the OCR models, reporting megabytes as they land.
 
     progress(fraction_or_None, message) is called about once a second.
-    cancel() returning True aborts with ConversionCancelled.
+    cancel() returning True stops the download: the transfer runs in a thread
+    that cannot be interrupted, so this waits for it to finish and says so.
     """
     if models_present():
         return local_model_dir() or _snapshot_path()
@@ -127,25 +128,35 @@ def download_models(progress=None, cancel=None) -> Path:
     thread = threading.Thread(target=work, daemon=True)
     thread.start()
     started = time.time()
+    cancelled = False
     while thread.is_alive():
-        if cancel and cancel():
-            raise ConversionCancelled("The model download was cancelled.")
+        if cancel and cancel() and not cancelled:
+            # The transfer runs in a thread that cannot be interrupted, so this
+            # waits for it instead of returning while megabytes are still
+            # arriving: cancelling used to leave the download running while the
+            # window said it had stopped.
+            cancelled = True
+            if progress:
+                progress(None, "Cancelling. The download stops when the file it is "
+                               "saving finishes, and this window stays until it does.")
         mb = _dir_size_mb(cache)
-        if progress:
+        if progress and not cancelled:
             frac = min(0.99, mb / float(MODEL_MB_APPROX)) if mb else None
             progress(frac, "Downloading the OCR models: %.0f of about %d MB" % (mb, MODEL_MB_APPROX))
         time.sleep(1.0)
     thread.join()
 
+    if cancelled:
+        raise ConversionCancelled("The download was cancelled before it finished.")
     if error:
         exc = error[0]
-        raise ModelError(
-            "The OCR models could not be downloaded. Check the internet "
-            "connection and try again. Details: %s: %s"
-            % (type(exc).__name__, str(exc).strip().splitlines()[0][:200])
-        ) from exc
+        failure = ModelError("The OCR models could not be downloaded. Check the "
+                             "internet connection and try again.")
+        failure.detail = "%s: %s" % (type(exc).__name__,
+                                     str(exc).strip().splitlines()[0][:200])
+        raise failure from exc
     if progress:
-        progress(1.0, "OCR models ready (%.0f MB in %.0f seconds)"
+        progress(1.0, "OCR models ready (%.1f MB in %.0f seconds)"
                  % (_dir_size_mb(cache), time.time() - started))
     return Path(result["path"])
 

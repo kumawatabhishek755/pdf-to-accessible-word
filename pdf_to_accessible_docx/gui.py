@@ -28,6 +28,7 @@ from pathlib import Path
 import wx
 
 from . import paths, reader, tts
+from .gui_helpers import step_dialog
 from .settings import default_output_dir, load_settings, save_settings
 from .core import ConversionError, ConvertOptions, convert_pdf
 from .engine import (MODEL_MB_APPROX, ConversionCancelled, ModelError,
@@ -707,14 +708,14 @@ class MainFrame(wx.Frame):
         def work():
             try:
                 download_models(progress=lambda fraction, message: wx.CallAfter(
-                    dialog.step, message, fraction),
+                    step_dialog, dialog, message, fraction),
                     cancel=lambda: dialog.cancelled or self._stop_download)
             except ConversionCancelled:
                 cancelled["yes"] = True
-                wx.CallAfter(dialog.step, "Download cancelled.")
+                wx.CallAfter(step_dialog, dialog, "Download cancelled.")
             except (ModelError, Exception) as exc:  # noqa: BLE001
                 self._download_error = short_error(exc)
-                wx.CallAfter(dialog.step, "Download failed.")
+                wx.CallAfter(step_dialog, dialog, "Download failed.")
             finally:
                 self._downloading = False
                 wx.CallAfter(dialog.EndModal, wx.ID_OK)
@@ -723,9 +724,7 @@ class MainFrame(wx.Frame):
         dialog.ShowModal()
         dialog.Destroy()
         if self._download_error:
-            self.say("The OCR models could not be downloaded. %s Check the internet "
-                     "connection, then try again from the Convert menu."
-                     % self._download_error, focus_status=True)
+            self.say(self._download_error, focus_status=True)
         elif cancelled["yes"]:
             self.say("The download was cancelled before it finished. Start it again "
                      "from the Convert menu, Download OCR models.", focus_status=True)
@@ -835,11 +834,11 @@ class MainFrame(wx.Frame):
         for index, (path, output, _renamed) in enumerate(targets, 1):
             if dialog.cancelled:
                 break
-            wx.CallAfter(dialog.step, "File %d of %d: %s" % (index, total, path.name))
+            wx.CallAfter(step_dialog, dialog, "File %d of %d: %s" % (index, total, path.name))
 
             def progress(fraction, message, index=index):
                 overall = ((index - 1) + (fraction or 0.0)) / total
-                wx.CallAfter(dialog.step, message, overall)
+                wx.CallAfter(step_dialog, dialog, message, overall)
 
             try:
                 result = convert_pdf(path, output, options, progress=progress,
@@ -848,7 +847,7 @@ class MainFrame(wx.Frame):
                 break
             except (ConversionError, Exception) as exc:  # noqa: BLE001
                 failed.append((path.name, str(exc)))
-                wx.CallAfter(dialog.step, "Failed: %s" % exc)
+                wx.CallAfter(step_dialog, dialog, "Failed: %s" % exc)
                 continue
             done.append(result)
         wx.CallAfter(self._batch_done, dialog, done, failed)
@@ -910,8 +909,9 @@ class MainFrame(wx.Frame):
         """Close the progress window even if the worker has not finished yet."""
         if dialog is None or dialog is not self._progress:
             return
+        step_dialog(dialog, "Stopped. The page being read was finished in the "
+                            "background.")
         try:
-            dialog.step("Stopped. The page being read was finished in the background.")
             dialog.EndModal(wx.ID_CANCEL)
         except Exception:
             pass
