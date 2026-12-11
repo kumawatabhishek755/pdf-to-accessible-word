@@ -394,13 +394,19 @@ jobs:
           $hub = Join-Path $root "data\models\hub\models--datalab-to--indra-ocr"
           if (-not (Test-Path $hub)) { throw "the OCR models were not downloaded into the portable data folder" }
           # The folder alone proves nothing: the library creates an empty shell the
-          # first time it looks.  The weight files are what a conversion needs.
-          $weights = @(Get-ChildItem $hub -Recurse -File -Include det.onnx, rec.onnx -ErrorAction SilentlyContinue)
-          $mb = if ($weights.Count) { [math]::Round((($weights | Measure-Object Length -Sum).Sum / 1MB), 1) } else { 0 }
-          if ($weights.Count -lt 2 -or $mb -lt 50) {
-            throw "the OCR model files are not really in the portable folder: $($weights.Count) weight files, $mb MB"
+          # first time it looks.  The weight files are what a conversion needs, and
+          # they are det.onnx and rec_<script>.onnx inside a snapshot folder.
+          $snap = Get-ChildItem "$hub\snapshots" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $snap) { throw "the OCR models were not unpacked into the portable folder: no snapshot in $hub" }
+          $names = @(Get-ChildItem $snap.FullName -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
+          if ($names -notcontains "det.onnx") { throw "det.onnx is missing; the snapshot holds: $($names -join ', ')" }
+          if (-not ($names | Where-Object { $_ -like "rec*.onnx" })) {
+            throw "no recogniser weights; the snapshot holds: $($names -join ', ')"
           }
-          Write-Host "the models are here: $($weights.Count) weight files, $mb MB"
+          $mb = [math]::Round((@(Get-ChildItem $hub -Recurse -File -ErrorAction SilentlyContinue) |
+            Measure-Object Length -Sum).Sum / 1MB, 1)
+          if ($mb -lt 50) { throw "the portable model folder is only $mb MB, so the models are not really there" }
+          Write-Host "the models are here: $mb MB, in a snapshot holding $($names.Count) files"
           Write-Host "models are here:"; Get-ChildItem $hub -Recurse -File | Select-Object -First 5 FullName
           if (-not (Test-Path (Join-Path $root "data\settings.json"))) { throw "the settings were not written beside the exe" }
           Get-Content (Join-Path $root "data\settings.json") -Encoding UTF8
@@ -492,12 +498,19 @@ jobs:
         shell: pwsh
         run: |
           $hub = "C:\tmp\guard\hf\hub\models--datalab-to--indra-ocr"
-          $weights = @(Get-ChildItem $hub -Recurse -File -Include det.onnx, rec.onnx -ErrorAction SilentlyContinue)
-          $mb = if ($weights.Count) { [math]::Round((($weights | Measure-Object Length -Sum).Sum / 1MB), 1) } else { 0 }
-          if ($weights.Count -lt 2 -or $mb -lt 50) {
-            throw "the app did not fetch its own models: $($weights.Count) weight files, $mb MB"
+          # The weights are named det.onnx and rec_<script>.onnx inside a snapshot
+          # folder; asking for "rec.onnx" finds nothing and fails a working app.
+          $snap = Get-ChildItem "$hub\snapshots" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $snap) { throw "the app unpacked no models: there is no snapshot in $hub" }
+          $names = @(Get-ChildItem $snap.FullName -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
+          if ($names -notcontains "det.onnx") { throw "det.onnx is missing; the snapshot holds: $($names -join ', ')" }
+          if (-not ($names | Where-Object { $_ -like "rec*.onnx" })) {
+            throw "no recogniser weights; the snapshot holds: $($names -join ', ')"
           }
-          Write-Host "the app fetched its own models: $($weights.Count) weight files, $mb MB"
+          $mb = [math]::Round((@(Get-ChildItem $hub -Recurse -File -ErrorAction SilentlyContinue) |
+            Measure-Object Length -Sum).Sum / 1MB, 1)
+          if ($mb -lt 50) { throw "the model cache is only $mb MB, so the models are not really there" }
+          Write-Host "the app fetched its own models: $mb MB, and a snapshot holding $($names.Count) files"
           $out = "C:\Users\runneradmin\Documents\PDF to Word"
           $docx = @(Get-ChildItem $out -Filter *.docx -Recurse -ErrorAction SilentlyContinue)
           if (-not $docx) { throw "no .docx was written to $out" }
