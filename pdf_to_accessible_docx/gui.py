@@ -26,13 +26,12 @@ from pathlib import Path
 
 import wx
 
-from . import reader, tts
+from . import paths, reader, tts
 from .core import ConversionError, ConvertOptions, convert_pdf
 from .engine import (MODEL_MB_APPROX, ConversionCancelled, ModelError,
                      download_models, models_present)
 
 APP_NAME = "PDF to Accessible Word"
-SETTINGS_PATH = Path.home() / ".pdf-to-accessible-word.json"
 
 INSTRUCTIONS = (
     "Press the alt key to reach the menu, or the tab key to move between the "
@@ -59,15 +58,24 @@ def big(control, points=12, height=46):
 
 
 def load_settings():
-    try:
-        return json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    """Settings from %APPDATA% (or ./data in a portable copy).
+
+    1.0.0 kept a single file in the home folder; that file is still read when
+    there is no newer one, so an upgrade does not lose the chosen output folder.
+    """
+    for path in (paths.settings_path(), paths.legacy_settings_path()):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+    return {}
 
 
 def save_settings(data):
     try:
-        SETTINGS_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        target = paths.settings_path()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(data, indent=2), encoding="utf-8")
     except Exception:
         pass
 
@@ -287,6 +295,64 @@ class ListenDialog(wx.Dialog):
         self.Destroy()
 
 
+class ReviewDialog(wx.Dialog):
+    """The lines the normaliser would not change on its own.
+
+    Nothing on this list has been altered.  Each item says where the line is
+    and what looks doubtful, and the whole line sits in the box below, so it can
+    be read in full instead of a guess at a fragment.
+    """
+
+    def __init__(self, parent, flags):
+        super().__init__(parent, title="Lines to review (%d)" % len(flags),
+                         size=(860, 600),
+                         style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        self.flags = list(flags)
+        panel = wx.Panel(self)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+
+        intro = FocusableLabel(panel, label=(
+            "These lines may hold a misread word. Nothing on this list has been "
+            "changed. Compare each line with the PDF; the word to look at is "
+            "named first."))
+        intro.SetName("What this list is")
+        intro.Wrap(800)
+        sizer.Add(intro, 0, wx.ALL | wx.EXPAND, 10)
+
+        self.list = wx.ListBox(panel, style=wx.LB_SINGLE | wx.LB_NEEDED_SB)
+        self.list.SetName("Lines to review, one per line")
+        for flag in self.flags:
+            self.list.Append("%s. %s. %s" % (flag.where, flag.issue, flag.suggestion))
+        sizer.Add(self.list, 3, wx.LEFT | wx.RIGHT | wx.EXPAND, 10)
+
+        sizer.Add(FocusableLabel(panel, label="The whole line"), 0, wx.LEFT, 10)
+        self.text = wx.TextCtrl(panel, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2)
+        self.text.SetName("The selected line, in full")
+        sizer.Add(self.text, 2, wx.ALL | wx.EXPAND, 10)
+
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        row.AddStretchSpacer()
+        self.close_button = big(wx.Button(panel, id=wx.ID_CANCEL, label="&Close\tEscape"))
+        self.close_button.SetName("Close")
+        row.Add(self.close_button, 0)
+        sizer.Add(row, 0, wx.ALL | wx.EXPAND, 10)
+
+        panel.SetSizer(sizer)
+        self.Bind(wx.EVT_LISTBOX, self._on_select, self.list)
+        self.Bind(wx.EVT_BUTTON, lambda event: self.EndModal(wx.ID_CANCEL), self.close_button)
+        if self.flags:
+            self.list.SetSelection(0)
+            self._show(0)
+        self.list.SetFocus()
+
+    def _show(self, index):
+        if 0 <= index < len(self.flags):
+            self.text.SetValue(self.flags[index].text)
+
+    def _on_select(self, _event=None):
+        self._show(self.list.GetSelection())
+
+
 ID_ADD = wx.NewIdRef()
 ID_REMOVE = wx.NewIdRef()
 ID_START = wx.NewIdRef()
@@ -296,6 +362,7 @@ ID_OUTDIR = wx.NewIdRef()
 ID_OPENOUT = wx.NewIdRef()
 ID_LISTEN = wx.NewIdRef()
 ID_AUDIO = wx.NewIdRef()
+ID_REVIEW = wx.NewIdRef()
 ID_SPEAK = wx.NewIdRef()
 ID_ENGINES = wx.NewIdRef()
 ID_SHORTCUTS = wx.NewIdRef()
@@ -315,6 +382,7 @@ class MainFrame(wx.Frame):
         self._automate = automate or []
         self._screenshot = screenshot
         self._converted = []
+        self._flags = []
 
         panel = wx.Panel(self)
         self.panel = panel
@@ -343,7 +411,10 @@ class MainFrame(wx.Frame):
         self.audio_button.SetName("Save the document as audio")
         self.open_button = big(wx.Button(panel, label="Open output &folder\tCtrl+Shift+O"))
         self.open_button.SetName("Open output folder")
-        for button in (self.listen_button, self.audio_button, self.open_button):
+        self.review_button = big(wx.Button(panel, label="Re&view flagged lines\tCtrl+R"))
+        self.review_button.SetName("Review flagged lines")
+        for button in (self.listen_button, self.audio_button, self.open_button,
+                       self.review_button):
             row2.Add(button, 1, wx.RIGHT, 8)
         root.Add(row2, 0, wx.ALL | wx.EXPAND, 12)
 
@@ -380,6 +451,7 @@ class MainFrame(wx.Frame):
         panel.SetSizer(root)
         self._build_menu()
         self._bind()
+        self._build_accelerators()
         self.Maximize(True)
         self._update_buttons()
         wx.CallAfter(self.instructions.SetFocus)
@@ -405,6 +477,8 @@ class MainFrame(wx.Frame):
         convert_menu.AppendSeparator()
         convert_menu.Append(ID_MODELS, "&Download OCR models...",
                             "Fetch the OCR models, about %d MB" % MODEL_MB_APPROX)
+        convert_menu.Append(ID_REVIEW, "Review &flagged lines...\tCtrl+R",
+                            "The lines that may hold a misread word")
         convert_menu.Append(ID_OUTDIR, "Change output &folder...\tCtrl+D", "Where to save the .docx")
         convert_menu.Append(ID_OPENOUT, "Open output &folder\tCtrl+Shift+O", "Open the output folder")
         bar.Append(convert_menu, "&Convert")
@@ -431,6 +505,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.on_convert, id=ID_START)
         self.Bind(wx.EVT_MENU, self.on_cancel, id=ID_STOP)
         self.Bind(wx.EVT_MENU, self.on_download_models, id=ID_MODELS)
+        self.Bind(wx.EVT_MENU, self.on_review, id=ID_REVIEW)
         self.Bind(wx.EVT_MENU, self.on_change_output, id=ID_OUTDIR)
         self.Bind(wx.EVT_MENU, self.on_open_output, id=ID_OPENOUT)
         self.Bind(wx.EVT_MENU, self.on_listen, id=ID_LISTEN)
@@ -447,11 +522,26 @@ class MainFrame(wx.Frame):
         self.listen_button.Bind(wx.EVT_BUTTON, self.on_listen)
         self.audio_button.Bind(wx.EVT_BUTTON, self.on_save_audio)
         self.open_button.Bind(wx.EVT_BUTTON, self.on_open_output)
+        self.review_button.Bind(wx.EVT_BUTTON, self.on_review)
         self.change_button.Bind(wx.EVT_BUTTON, self.on_change_output)
         self.file_list.Bind(wx.EVT_LISTBOX_DCLICK, self.on_convert)
         self.file_list.Bind(wx.EVT_KEY_DOWN, self._on_list_key)
         self.Bind(wx.EVT_CHAR_HOOK, self._on_char_hook)
         self.Bind(wx.EVT_CLOSE, self.on_close)
+
+    def _build_accelerators(self):
+        """The shortcuts are in the menu labels as well; these make sure they
+        fire whatever control happens to have focus."""
+        self.SetAcceleratorTable(wx.AcceleratorTable([
+            (wx.ACCEL_CTRL, ord("O"), ID_ADD),
+            (wx.ACCEL_CTRL, wx.WXK_RETURN, ID_START),
+            (wx.ACCEL_CTRL, ord("L"), ID_LISTEN),
+            (wx.ACCEL_CTRL, ord("S"), ID_AUDIO),
+            (wx.ACCEL_CTRL, ord("D"), ID_OUTDIR),
+            (wx.ACCEL_CTRL, ord("R"), ID_REVIEW),
+            (wx.ACCEL_CTRL | wx.ACCEL_SHIFT, ord("O"), ID_OPENOUT),
+            (wx.ACCEL_NORMAL, wx.WXK_F1, ID_SHORTCUTS),
+        ]))
 
     def _on_list_key(self, event):
         if event.GetKeyCode() in (wx.WXK_DELETE, wx.WXK_BACK):
@@ -530,6 +620,7 @@ class MainFrame(wx.Frame):
         self.listen_button.Enable(ready and not self._busy)
         self.audio_button.Enable(ready and not self._busy)
         self.open_button.Enable(ready)
+        self.review_button.Enable(bool(self._flags) and not self._busy)
         self.change_button.Enable(not self._busy)
 
     # --------------------------------------------------------------- output
@@ -622,6 +713,30 @@ class MainFrame(wx.Frame):
         else:
             self.say("The models are still missing. Press Convert to try again.", focus_status=True)
 
+    def _download_quietly(self, then):
+        """Download the models without a dialog, for an automated run."""
+
+        def work():
+            try:
+                download_models(progress=lambda fraction, message: wx.CallAfter(
+                    self._quiet_progress, message, fraction))
+            except Exception as exc:  # noqa: BLE001
+                wx.CallAfter(self.say, "The OCR models could not be downloaded: %s" % exc,
+                             False)
+                wx.CallAfter(self._capture_and_exit)
+                return
+            wx.CallAfter(self.say, "The OCR models are ready.", speak=False)
+            wx.CallAfter(then)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _quiet_progress(self, message, fraction):
+        if message:
+            self.status.SetLabel(message)
+            self.log.AppendText(message + "\n")
+        if fraction is not None:
+            self.gauge.SetValue(max(0, min(100, int(round(fraction * 100)))))
+
     # ------------------------------------------------------------ converting
     def on_convert(self, _event=None):
         if self._busy:
@@ -630,7 +745,14 @@ class MainFrame(wx.Frame):
             self.say("Add a PDF first. The Add PDF files button is the first button.", focus_status=True)
             return
         if not models_present():
-            self._offer_models()
+            if self._automate or self._screenshot:
+                # An automated run has nobody to click a dialog: fetch the models
+                # and carry on, saying what is happening.
+                self.say("The OCR models are missing. Downloading them for this "
+                         "automated run.", speak=False)
+                self._download_quietly(self.on_convert)
+            else:
+                self._offer_models()
             return
         try:
             self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -679,6 +801,8 @@ class MainFrame(wx.Frame):
         if done:
             self.last_output = done[-1].output_path
             self._converted = done
+            self._flags = [flag for result in done for flag in getattr(result, "flags", [])]
+            self.review_button.SetLabel("Re&view flagged lines (%d)\tCtrl+R" % len(self._flags))
         self._update_buttons()
         if dialog:
             dialog.step("Finished")
@@ -696,6 +820,10 @@ class MainFrame(wx.Frame):
                 "; ".join("%s: %s" % (name, error) for name, error in failed)))
         if not parts:
             parts.append("Nothing was converted.")
+        if self._flags:
+            parts.append("%d line%s may hold a misread word. Press Ctrl+R to "
+                         "review them." % (len(self._flags),
+                                           "" if len(self._flags) == 1 else "s"))
         self.say(" ".join(parts), focus_status=True)
         self.gauge.SetValue(100 if done and not failed else 0)
         if self._automate:
@@ -724,6 +852,15 @@ class MainFrame(wx.Frame):
             self.say("Convert a PDF first, then press Listen.", focus_status=True)
             return
         dialog = ListenDialog(self, self.last_output, self.speaker)
+        dialog.ShowModal()
+        dialog.Destroy()
+
+    def on_review(self, _event=None):
+        if not self._flags:
+            self.say("Nothing needs reviewing. Convert a PDF first, and lines that "
+                     "may hold a misread word appear here.", focus_status=True)
+            return
+        dialog = ReviewDialog(self, self._flags)
         dialog.ShowModal()
         dialog.Destroy()
 
@@ -760,6 +897,7 @@ class MainFrame(wx.Frame):
             "Escape  cancel a conversion in progress\n"
             "Ctrl+L  listen to the converted document\n"
             "Ctrl+S  save the document as a WAV audio file\n"
+            "Ctrl+R  review the lines that may hold a misread word\n"
             "Ctrl+D  change the output folder\n"
             "Ctrl+Shift+O  open the output folder\n"
             "F5  start the conversion\n"
@@ -771,6 +909,12 @@ class MainFrame(wx.Frame):
             dialog.ShowModal()
 
     def on_about(self, _event=None):
+        where = ("This is the portable copy: it keeps its settings and the OCR "
+                 "models in a data folder beside the program, so the whole "
+                 "folder can be moved to another computer.\n\n%s\n\n"
+                 % paths.data_dir()) if paths.is_portable() else (
+                 "Settings and the OCR models are kept in your own user folder, "
+                 "here: %s\n\n" % paths.data_dir())
         text = (
             "%s\n\n"
             "Turns a PDF into a Word file that a screen reader can read properly: "
@@ -778,11 +922,12 @@ class MainFrame(wx.Frame):
             "Everything happens on this computer. There is no account, no cloud "
             "and no upload. The only time the app uses the internet is when it "
             "downloads the OCR models, once.\n\n"
+            "%s"
             "This app is free and open source. Source code:\n"
             "https://github.com/kumawatabhishek755/pdf-to-accessible-word\n\n"
             "Reading is done by Indra OCR. The app is MIT licensed; the OCR "
             "models have their own licence, shown in THIRD_PARTY.md in the "
-            "source." % APP_NAME)
+            "source." % (APP_NAME, where))
         with wx.MessageDialog(self, text, "About %s" % APP_NAME,
                               wx.OK | wx.ICON_INFORMATION) as dialog:
             dialog.ShowModal()
@@ -840,12 +985,15 @@ def main(argv=None):
     if args.selftest:
         import json as _json
 
+        from . import __version__
         from .engine import models_present as _models_present
 
         info = {
+            "version": __version__,
             "wx": wx.version(),
             "speech": tts.default_speaker().description,
             "models_present": _models_present(),
+            "paths": paths.describe(),
         }
         # A windowed build has no stdout at all, so also leave a file behind
         # that a test can read.
@@ -858,9 +1006,21 @@ def main(argv=None):
             pass
         if sys.stdout is not None:
             print(_json.dumps(info, ensure_ascii=False))
-        return 0
+        # A data folder that cannot be written to is a real failure, not a note.
+        return 3 if info["paths"]["data_dir_error"] else 0
 
     app = wx.App(False)
+
+    problem = paths.check_data_dir()
+    if problem:
+        # A sentence the user can act on, never a traceback.
+        if sys.stdout is not None:
+            print(problem)
+        with wx.MessageDialog(None, problem, "%s cannot start" % APP_NAME,
+                              wx.OK | wx.ICON_ERROR) as dialog:
+            dialog.ShowModal()
+        return 1
+
     frame = MainFrame(automate=args.automate, screenshot=args.screenshot)
     frame.Show()
     app.MainLoop()

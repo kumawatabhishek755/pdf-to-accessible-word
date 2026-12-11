@@ -119,6 +119,41 @@ def test_hindi_legacy_layer_is_ocrd_not_copied():
         assert legacy not in text, "the broken text layer was copied: %r" % legacy
 
 
+def test_cleanup_pass_does_not_damage_correct_hindi():
+    """The page is correct as drawn: ज्ञान and प्रेम must survive it.
+
+    This is the check the whole cleanup pass is judged by.  The pass may repair
+    what OCR broke, and it may list doubtful words, but a correct word has to
+    come out the way it went in.
+    """
+    result, out = _convert("hindi_cleanup.pdf")
+    text = _text(out)
+    assert "\u091c\u094d\u091e\u093e\u0928" in text, text[:300]      # ज्ञान
+    assert "\u092a\u094d\u0930\u0947\u092e" in text, text[:300]      # प्रेम
+    # No vowel sign may be left sitting on a halant, and no danda may run
+    # straight into the next word: those are the repairs that must always hold.
+    assert not re.search(r"\u094d[\u093e-\u094c]", text), "a vowel sign is still on a halant"
+    assert not re.search(r"\u0964[^\s\u0964\u0965]", text), "a danda is still touching a word"
+    norm = result.report["normalization"]
+    assert norm["lines_checked"] >= 3, norm
+
+
+def test_cleanup_reports_what_it_did_and_what_to_check():
+    result, _ = _convert("hindi_cleanup.pdf")
+    norm = result.report["normalization"]
+    assert "changes" in norm and "flags" in norm
+    for flag in result.flags:
+        assert flag.where.startswith("Line ")
+        assert flag.severity in ("check", "probably fine")
+        assert flag.issue
+
+
+def test_cleanup_can_be_switched_off():
+    result, out = _convert("hindi_cleanup.pdf", normalize=False)
+    assert result.report["normalization"] == {}
+    assert result.flags == []
+
+
 def test_verify_reads_back_what_was_written():
     _, out = _convert("structured_en.pdf")
     report = verify_docx(out)

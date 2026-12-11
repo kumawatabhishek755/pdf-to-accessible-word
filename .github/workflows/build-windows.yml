@@ -34,7 +34,7 @@ jobs:
       - name: Show what Indra OCR resolved to
         run: python -c "import indra_ocr, sys; print(sys.version); print('indra-ocr', indra_ocr.__version__); print('models', indra_ocr.model_dir(math=False))"
 
-      - name: Headless core tests (converts three real PDFs)
+      - name: Headless core tests (converts four real PDFs)
         run: python -m pytest tests -v
 
       - name: Convert the fixtures from the command line, Windows path
@@ -43,6 +43,9 @@ jobs:
           python -m pdf_to_accessible_docx tests/fixtures/structured_en.pdf -o out/structured_en.docx --verify-json out/structured_en.json
           python -m pdf_to_accessible_docx tests/fixtures/hindi_scan.pdf -o out/hindi_scan.docx
           python -m pdf_to_accessible_docx tests/fixtures/hindi_legacy.pdf -o out/hindi_legacy.docx
+          python -m pdf_to_accessible_docx tests/fixtures/hindi_cleanup.pdf -o out/hindi_cleanup.docx --review-json out/hindi_cleanup_review.json
+          Get-Content out/hindi_cleanup_review.json -Encoding UTF8
+        shell: pwsh
 
       - uses: actions/upload-artifact@v4
         with:
@@ -52,7 +55,7 @@ jobs:
             out/*.json
 
   build-installer:
-    name: build the app and the installer
+    name: build the app, the installer and the portable zip
     needs: core-test
     runs-on: windows-latest
     timeout-minutes: 45
@@ -83,7 +86,7 @@ jobs:
           $proc = Start-Process -FilePath $exe -ArgumentList "--selftest" -Wait -PassThru
           Write-Host "self test exit code: $($proc.ExitCode)"
           $info = Join-Path $env:TEMP "pdf2aw-selftest.json"
-          if (Test-Path $info) { Get-Content $info } else { Write-Host "no self test file was written" }
+          if (Test-Path $info) { Get-Content $info -Encoding UTF8 } else { Write-Host "no self test file was written" }
           if ($proc.ExitCode -ne 0) { throw "the built exe failed its self test ($($proc.ExitCode))" }
 
       - name: Install Inno Setup
@@ -91,6 +94,32 @@ jobs:
 
       - name: Build the installer
         run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\installer.iss'
+
+      - name: Build the portable zip
+        shell: pwsh
+        run: |
+          $src = "dist\PDF to Accessible Word"
+          $stage = "dist\portable\PDF to Accessible Word"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "$src\*" $stage -Recurse -Force
+          # The marker file is what makes the app keep its settings and models
+          # beside itself instead of in %APPDATA%.  No marker, no portable mode.
+          New-Item -ItemType File -Path (Join-Path $stage "portable.flag") -Force | Out-Null
+          $zip = "dist\PDF-to-Accessible-Word-Portable-Windows.zip"
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path "dist\portable\PDF to Accessible Word" -DestinationPath $zip -CompressionLevel Optimal
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip))
+          try {
+            $entries = $archive.Entries | ForEach-Object { $_.FullName }
+            Write-Host "portable zip contents:"
+            $entries | ForEach-Object { Write-Host "  $_" }
+            if (-not ($entries -match "PDF to Accessible Word/portable\.flag$")) { throw "portable.flag is not in the zip next to the exe" }
+            if (-not ($entries -match "PDF to Accessible Word/PDF to Accessible Word\.exe$")) { throw "the exe is not in the zip" }
+          } finally {
+            $archive.Dispose()
+          }
+          Get-Item $zip | Select-Object Name, Length
 
       - name: Upload the app folder
         uses: actions/upload-artifact@v4
@@ -104,9 +133,144 @@ jobs:
           name: windows-installer
           path: dist/*.exe
 
-  release:
-    name: publish the installer as a release
+      - name: Upload the portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable-zip
+          path: dist/*.zip
+
+  windows-gui-uia:
+    name: real Windows desktop, UI Automation (what a screen reader sees)
     needs: build-installer
+    # Only on main and by hand: a pull request does not need to drive a desktop,
+    # and the release waits for this job, so a broken window cannot be published.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install the app and the automation client
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pywinauto
+
+      - name: Fetch the OCR models once, so the window finds them
+        run: python -c "import indra_ocr; print(indra_ocr.model_dir(math=False))"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-folder-windows
+          path: dist
+
+      - name: What arrived
+        shell: pwsh
+        run: Get-ChildItem "dist\PDF to Accessible Word" | Select-Object -First 15 Name, Length
+
+      - name: Drive the window through UI Automation
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path C:\tmp\gui | Out-Null
+          Copy-Item tests\fixtures\structured_en.pdf C:\tmp\gui\input.pdf -Force
+          python tools\gui_smoke_test.py --exe "dist\PDF to Accessible Word\PDF to Accessible Word.exe" --pdf C:\tmp\gui\input.pdf --out C:\tmp\gui
+
+      - name: The evidence, even when it failed
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path C:\tmp\gui\report.json) { Get-Content C:\tmp\gui\report.json -Encoding UTF8 }
+          Get-ChildItem C:\tmp\gui -Recurse | Select-Object FullName, Length
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-uia-evidence
+          path: C:\tmp\gui
+
+  portable-zip-check:
+    name: extract the portable zip and use it like a pen drive copy
+    needs: build-installer
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-portable-zip
+          path: zip
+
+      - name: Extract it somewhere fresh
+        shell: pwsh
+        run: |
+          Expand-Archive -Path zip\PDF-to-Accessible-Word-Portable-Windows.zip -DestinationPath C:\tmp\pen -Force
+          Get-ChildItem "C:\tmp\pen" | Select-Object Name
+          if (-not (Test-Path "C:\tmp\pen\PDF to Accessible Word\portable.flag")) { throw "portable.flag is missing" }
+          Copy-Item tests\fixtures\structured_en.pdf C:\tmp\pen\input.pdf -Force
+
+      - name: The self test must say it is portable and where its data lives
+        shell: pwsh
+        run: |
+          $exe = "C:\tmp\pen\PDF to Accessible Word\PDF to Accessible Word.exe"
+          $info = Join-Path $env:TEMP "pdf2aw-selftest.json"
+          if (Test-Path $info) { Remove-Item $info -Force }
+          $proc = Start-Process -FilePath $exe -ArgumentList "--selftest" -Wait -PassThru
+          if (-not (Test-Path $info)) { throw "the self test wrote nothing" }
+          $json = Get-Content $info -Raw -Encoding UTF8 | ConvertFrom-Json
+          $json | ConvertTo-Json -Depth 5
+          if ($proc.ExitCode -ne 0) { throw "the self test failed ($($proc.ExitCode))" }
+          if (-not $json.paths.portable) { throw "the app did not notice portable.flag" }
+          if ($json.paths.data_dir -ne "C:\tmp\pen\PDF to Accessible Word\data") { throw "the data folder is not beside the exe: $($json.paths.data_dir)" }
+          if ($json.paths.hf_home -ne "C:\tmp\pen\PDF to Accessible Word\data\models") { throw "the models would not go beside the exe: $($json.paths.hf_home)" }
+          if ($json.paths.data_dir_error) { throw "the data folder is not writable: $($json.paths.data_dir_error)" }
+
+      - name: Convert a PDF from the extracted copy, models and all
+        shell: pwsh
+        run: |
+          $exe = "C:\tmp\pen\PDF to Accessible Word\PDF to Accessible Word.exe"
+          $proc = Start-Process -FilePath $exe -ArgumentList @("--automate","C:\tmp\pen\input.pdf","--screenshot","C:\tmp\pen\window.png") -PassThru
+          if (-not $proc.WaitForExit(900000)) {
+            $proc.Kill()
+            throw "the portable copy did not finish in 15 minutes"
+          }
+          Write-Host "exit code: $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) { throw "the portable copy failed ($($proc.ExitCode))" }
+
+      - name: Everything stayed inside the folder
+        shell: pwsh
+        run: |
+          $root = "C:\tmp\pen\PDF to Accessible Word"
+          $hub = Join-Path $root "data\models\hub\models--datalab-to--indra-ocr"
+          if (-not (Test-Path $hub)) { throw "the OCR models were not downloaded into the portable data folder" }
+          Write-Host "models are here:"; Get-ChildItem $hub -Recurse -File | Select-Object -First 5 FullName
+          if (-not (Test-Path (Join-Path $root "data\settings.json"))) { throw "the settings were not written beside the exe" }
+          Get-Content (Join-Path $root "data\settings.json") -Encoding UTF8
+          $docx = Get-ChildItem -Path $root, "C:\Users\runneradmin\Documents" -Filter *.docx -Recurse -ErrorAction SilentlyContinue
+          if (-not $docx) { throw "no .docx was written" }
+          $docx | Select-Object FullName, Length
+          Get-ChildItem $root | Select-Object Name
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portable-check-evidence
+          path: |
+            C:\tmp\pen\window.png
+            C:\Users\runneradmin\Documents\PDF to Word\*.docx
+
+  release:
+    name: publish the installer and the portable zip
+    needs: [build-installer, windows-gui-uia]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -117,31 +281,61 @@ jobs:
           name: windows-installer
           path: dist
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-portable-zip
+          path: dist
+
       - name: Show what will be published
         run: ls -l dist
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: PDF to Accessible Word 1.0.0
+          tag_name: v1.0.1
+          name: PDF to Accessible Word 1.0.1
           body: |
-            Windows installer for PDF to Accessible Word 1.0.0.
+            Windows app that turns a PDF into a Word file a screen reader can
+            read: real headings, real tables, real lists.
 
-            Free and open source (MIT). Nothing leaves your computer; the OCR
-            models are downloaded once, on your say-so.
+            **Two downloads, pick one**
 
-            Built and tested on GitHub's windows-latest runners: the headless
-            tests convert three real PDFs, the packaged exe passes its self
-            test, and this installer wraps that build. It has not been driven by
-            hand on a Windows desktop yet.
-          files: dist/*.exe
+            * `PDF-to-Accessible-Word-Setup-1.0.1.exe` - the installer. Start
+              menu entry, and it keeps your settings in your own user folder.
+            * `PDF-to-Accessible-Word-Portable-Windows.zip` - no installation.
+              Unzip it anywhere and run the exe inside. Everything, including
+              the OCR models it downloads, stays in a `data` folder next to the
+              program, so the whole folder can be moved to another PC or carried
+              on a pen drive.
+
+            The installer is not code-signed, so Windows will say "Windows
+            protected your PC" when you run it. Click **More info**, then **Run
+            anyway**. That warning is about the missing signature, not about the
+            file. The same applies to the exe inside the zip.
+
+            Free and open source (MIT). Nothing leaves your computer: the PDF is
+            read here, the Word file is written here, and the only internet use
+            is the one-time download of the OCR models (about 89 MB), which you
+            are asked about first. Source:
+            https://github.com/kumawatabhishek755/pdf-to-accessible-word
+
+            What is tested on GitHub's windows-latest runners: the headless
+            tests convert four real PDFs; the packaged exe passes its self test;
+            the extracted portable zip is run and converts a PDF with its models
+            in its own folder; and the window is driven through UI Automation -
+            every button, F1, Ctrl+O, Ctrl+Enter, the live status during a
+            conversion - so the accessibility tree a screen reader reads is
+            checked, not assumed. Nobody has yet driven it by hand with NVDA on
+            a real desktop.
+          files: |
+            dist/*.exe
+            dist/*.zip
 
   desktop-and-speech:
     name: real desktop window and Windows speech
     needs: build-installer
-    # A GitHub runner has no interactive desktop: this job hung for 24 minutes
-    # waiting for a window that nothing could click.  It only runs when asked
-    # for by hand, and every launch below is bounded by a hard timeout.
+    # Kept for the speech report: which voices Windows has, and whether a Hindi
+    # one is installed.  The window itself is driven by windows-gui-uia above;
+    # this job only photographs it.  Manual only, and every launch is bounded.
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 25
@@ -166,6 +360,9 @@ jobs:
         continue-on-error: true
         run: python tools/speech_check.py
 
+      - name: Fetch the OCR models once, so the window finds them
+        run: python -c "import indra_ocr; print(indra_ocr.model_dir(math=False))"
+
       - uses: actions/download-artifact@v4
         with:
           name: app-folder-windows
@@ -175,21 +372,21 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path shots | Out-Null
-          $exe = "dist\PDF to Accessible Word.exe"
-          if (-not (Test-Path $exe)) { $exe = "dist\PDF to Accessible Word\PDF to Accessible Word.exe" }
+          $exe = "dist\PDF to Accessible Word\PDF to Accessible Word.exe"
+          if (-not (Test-Path $exe)) { throw "the app folder did not arrive" }
           Write-Host "exe: $exe"
-          function Run-Bounded($arguments, $label) {
+          function Run-Bounded($arguments, $label, $seconds) {
             $proc = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru
-            if (-not $proc.WaitForExit(60000)) {
-              Write-Host "$label did not finish in 60 seconds: no interactive desktop on this runner"
+            if (-not $proc.WaitForExit($seconds * 1000)) {
+              Write-Host "$label did not finish in $seconds seconds: no interactive desktop on this runner"
               $proc.Kill()
               return $false
             }
             Write-Host "$label exit: $($proc.ExitCode)"
             return ($proc.ExitCode -eq 0)
           }
-          Run-Bounded @("--screenshot","shots\window-empty.png") "empty window"
-          Run-Bounded @("--automate","tests\fixtures\structured_en.pdf","--screenshot","shots\window-converted.png") "converted window"
+          Run-Bounded @("--screenshot","shots\window-empty.png") "empty window" 120
+          Run-Bounded @("--automate","tests\fixtures\structured_en.pdf","--screenshot","shots\window-converted.png") "converted window" 300
           Get-ChildItem shots
 
       - name: Put the screenshots where a link can reach them

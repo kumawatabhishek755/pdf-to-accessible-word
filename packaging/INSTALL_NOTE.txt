@@ -14,12 +14,23 @@ It turns a PDF into a Word file that a screen reader can read properly: real
 heading levels, real tables with a marked header row, real lists, a document
 title and the document language.
 
+Two things worth knowing on the first run:
+
+  * Every button carries its shortcut in its own label, F1 lists them all, and
+    Ctrl+R opens the lines that may hold a misread word. Those lines are listed,
+    never changed by the app, because the same shapes make real words: ज्ञान,
+    प्रेम and शास्त्र are correct.
+  * The OCR models are the only download. "Not now" is a real answer; the
+    Convert menu can fetch them later.
+
 This app is free software under the MIT licence, (c) 2026 Abhishek Kumawat.
 
 What has been tested: our Windows build tests prove that the packaged app starts,
-loads everything and converts a PDF. The window itself has only been seen on a
-Linux display so far; launching it on a Windows desktop is still pending. Treat
-the first run as a check, not a promise.
+loads everything and converts a PDF. The window itself has been driven on a
+Windows machine by an automated accessibility test (UI Automation): every button,
+F1, Ctrl+O, Ctrl+Enter and the live status during a conversion. That is the tree
+a screen reader reads, but nobody has yet used it by hand with NVDA on a real
+desktop. Treat the first run as a check, not a promise.
 
 ------------------------------------------------------------
 
@@ -33,9 +44,19 @@ the first run as a check, not a promise.
 मेगाबाइट) डाउनलोड होते हैं, और उससे पहले आपसे पूछा जाता है। उसके बाद ऐप
 बिना इंटरनेट के काम करता है।
 
+पहली बार चलाते समय दो बातें:
+
+  * हर बटन पर उसका शॉर्टकट भी लिखा है, F1 से सारे शॉर्टकट दिखते हैं, और Ctrl+R
+    से वे पंक्तियाँ खुलती हैं जिनमें कोई शब्द गलत पढ़ा गया हो सकता है। ऐप उन
+    शब्दों को अपने आप नहीं बदलता, क्योंकि ज्ञान, प्रेम और शास्त्र सही शब्द हैं।
+  * ओसीआर मॉडल ही एकमात्र डाउनलोड हैं। "Not now" भी सही जवाब है; बाद में
+    Convert मेन्यू से डाउनलोड कर सकते हैं।
+
 यह ऐप MIT लाइसेंस के तहत मुफ़्त है, (c) 2026 अभिषेक कुमावत।
 
 क्या जाँचा गया है: हमारी विंडोज़ टेस्टिंग से यह साबित होता है कि पैकेज किया
-हुआ ऐप चलता है, सब कुछ लोड करता है और पीडीएफ़ बदलता है। विंडो अभी सिर्फ़ लिनक्स
-डिस्प्ले पर देखी गई है; विंडोज़ डेस्कटॉप पर उसे खोलकर देखना बाकी है। पहली बार
-चलाते समय इसे जाँच मानिए, वादा नहीं।
+हुआ ऐप चलता है, सब कुछ लोड करता है और पीडीएफ़ बदलता है। विंडो को विंडोज़ पर
+UI Automation से चलाकर भी जाँचा गया है: हर बटन, F1, Ctrl+O, Ctrl+Enter और
+कन्वर्ज़न के दौरान बदलता स्टेटस। यह वही जानकारी है जो स्क्रीन रीडर पढ़ता है,
+लेकिन किसी ने इसे अभी हाथ से, NVDA के साथ, असली डेस्कटॉप पर नहीं चलाया। पहली
+बार चलाते समय इसे जाँच मानिए, वादा नहीं।

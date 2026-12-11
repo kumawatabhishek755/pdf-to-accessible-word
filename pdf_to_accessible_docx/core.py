@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .blocks import build_elements, elements_to_markdown
 from .docxwriter import build_docx
+from .normalize import normalize_elements, normalize_text
 from .textlayer import page_count
 
 
@@ -29,6 +30,7 @@ class ConvertOptions:
     font: str = "Nirmala UI"
     keep_md: str | None = None
     verbose: bool = False
+    normalize: bool = True     # repair impossible Devanagari, flag doubtful words
 
 
 @dataclass
@@ -38,6 +40,8 @@ class ConvertResult:
     title: str
     report: dict = field(default_factory=dict)
     seconds: float = 0.0
+    flags: list = field(default_factory=list)
+    normalization: dict = field(default_factory=dict)
 
     def summary(self) -> str:
         r = self.report
@@ -92,8 +96,18 @@ def convert_pdf(pdf_path, out_path, options=None, progress=None, cancel=None,
     if not elements.elements:
         raise ConversionError("The pages of %s held no readable text." % pdf_path.name)
 
+    flags = []
+    normalization = {}
+    if opts.normalize:
+        say(0.92, "Checking the Hindi text")
+        elements.elements, report_norm = normalize_elements(elements.elements)
+        flags = report_norm.flags
+        normalization = report_norm.as_dict()
+
     title = (opts.title or elements.title
              or (elements.headings_seen[0][1] if elements.headings_seen else pdf_path.stem))
+    if opts.normalize:
+        title = normalize_text(title)[0]
     build_docx(elements.elements, out_path, title, opts.lang, opts.font)
 
     if opts.keep_md:
@@ -103,9 +117,11 @@ def convert_pdf(pdf_path, out_path, options=None, progress=None, cancel=None,
     report = verify_docx(out_path)
     report["body_size"] = elements.body_size
     report["heading_sizes"] = elements.heading_sizes
+    report["normalization"] = normalization
     say(1.0, "Finished")
     return ConvertResult(output_path=out_path, pages=len(pages), title=title,
-                         report=report, seconds=round(time.time() - started, 1))
+                         report=report, seconds=round(time.time() - started, 1),
+                         flags=flags, normalization=normalization)
 
 
 def verify_docx(path) -> dict:

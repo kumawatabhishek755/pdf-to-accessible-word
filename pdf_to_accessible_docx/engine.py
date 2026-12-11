@@ -30,17 +30,29 @@ class ConversionCancelled(RuntimeError):
     """The user pressed Cancel."""
 
 
-def cache_root() -> Path:
+def hub_dir() -> Path:
+    """The Hugging Face cache folder, wherever huggingface_hub really put it.
+
+    Asking the library is the only way to be sure: it reads HF_HOME when it is
+    imported, and its Windows default is not the same folder as its Linux one.
+    A portable copy sets HF_HOME to its own data folder before this is used.
+    """
+    try:
+        from huggingface_hub.constants import HF_HUB_CACHE
+
+        return Path(HF_HUB_CACHE)
+    except Exception:
+        pass
     base = os.environ.get("HF_HOME")
     if base:
-        return Path(base)
+        return Path(base) / "hub"
     if os.name == "nt":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "huggingface"
-    return Path.home() / ".cache" / "huggingface"
+        return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "huggingface" / "hub"
+    return Path.home() / ".cache" / "huggingface" / "hub"
 
 
 def model_cache_dir() -> Path:
-    return cache_root() / "hub" / ("models--" + HF_REPO.replace("/", "--"))
+    return hub_dir() / ("models--" + HF_REPO.replace("/", "--"))
 
 
 def _dir_size_mb(path: Path) -> float:

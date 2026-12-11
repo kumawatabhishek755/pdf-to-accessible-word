@@ -6,6 +6,8 @@ fixtures/hindi_scan.pdf      Devanagari drawn as an image: no text layer at all
 fixtures/hindi_legacy.pdf    Devanagari image + a legacy-font ASCII text layer
                              (what a Kruti Dev / DevLys PDF looks like: the
                              visible text and the text layer disagree)
+fixtures/hindi_cleanup.pdf   correct Hindi, drawn with a real Devanagari font:
+                             the page the cleanup pass must not damage
 
 Only the last two need OCR, and that is the point: they are the cases where a
 screen reader gets garbage from the PDF but real Hindi from the .docx.
@@ -166,11 +168,47 @@ def hindi_legacy(path: Path) -> None:
     doc.close()
 
 
+def hindi_cleanup(path: Path) -> None:
+    """A clean Hindi page, for the cleanup pass.
+
+    Every word on this page is correct as drawn, which is the point: the test
+    converts it and then insists that ज्ञान, प्रेम and विज्ञान are still there
+    afterwards.  Whatever OCR makes of the page, the cleanup pass must not make
+    it worse.
+    """
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    pdfmetrics.registerFont(TTFont("NotoDeva", DEVA))
+    c = canvas.Canvas(str(path), pagesize=A4)
+    _w, h = A4
+    y = h - 30 * mm
+
+    def line(text, size, gap=10 * mm):
+        nonlocal y
+        c.setFont("NotoDeva", size)
+        c.drawString(20 * mm, y, text)
+        y -= gap
+
+    line("\u091c\u094d\u091e\u093e\u0928 \u0914\u0930 \u092a\u094d\u0930\u0947\u092e", 22, 14 * mm)
+    line("\u0935\u093f\u091c\u094d\u091e\u093e\u0928 \u0914\u0930 "
+         "\u092a\u094d\u0930\u0947\u092e \u0926\u094b\u0928\u094b\u0902 "
+         "\u091c\u093c\u0930\u0942\u0930\u0940 \u0939\u0948\u0902\u0964", 12)
+    line("\u0936\u093f\u0915\u094d\u0937\u093e \u092a\u0930 "
+         "\u0935\u093f\u0936\u0947\u0937 \u0927\u094d\u092f\u093e\u0928 "
+         "\u0926\u0947\u0902\u0964", 12)
+    line("\u0930\u093e\u092e\u0964\u0938\u0940\u0924\u093e\u0964"
+         "\u0917\u0940\u0924\u093e \u0928\u0947 \u0915\u0939\u093e\u0964", 12)
+    c.showPage()
+    c.save()
+
+
 def main() -> int:
     FIX.mkdir(parents=True, exist_ok=True)
     structured_en(FIX / "structured_en.pdf")
     hindi_scan(FIX / "hindi_scan.pdf")
     hindi_legacy(FIX / "hindi_legacy.pdf")
+    hindi_cleanup(FIX / "hindi_cleanup.pdf")
     for p in sorted(FIX.glob("*.pdf")):
         print(p.name, p.stat().st_size, "bytes")
     return 0
