@@ -28,7 +28,8 @@ from pathlib import Path
 import wx
 
 from . import paths, reader, tts
-from .gui_helpers import step_dialog
+from .tts import speech_error
+from .gui_helpers import bounded_answer, step_dialog
 from .settings import default_output_dir, load_settings, save_settings
 from .core import ConversionError, ConvertOptions, convert_pdf
 from .engine import (MODEL_MB_APPROX, ConversionCancelled, ModelError,
@@ -61,6 +62,20 @@ def big(control, points=12, height=46):
     return control
 
 
+def write_audio(speaker, text, target, report, seconds=90):
+    """Write the audio file, and answer even if Windows speech blocks."""
+    def start(done):
+        try:
+            speaker.save_wav(text, target)
+        except Exception as exc:  # noqa: BLE001
+            done(speech_error(exc))
+        else:
+            done("Saved the audio to %s" % target)
+
+    bounded_answer(start, report, seconds=seconds,
+                   call_after=wx.CallAfter, call_later=wx.CallLater)
+
+
 def trace(message):
     """Leave a line behind for a test, when PDF2AW_TRACE names a file.
 
@@ -81,10 +96,11 @@ def trace(message):
 class ProgressDialog(wx.Dialog):
     """Progress the user can re-read: every step is an item in a list."""
 
-    def __init__(self, parent, title, cancel_label="Cancel"):
+    def __init__(self, parent, title, cancel_label="Cancel", on_cancel=None):
         super().__init__(parent, title=title, size=(640, 420),
                          style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         self.cancelled = False
+        self._cancel_hook = on_cancel
         panel = wx.Panel(self)
         sizer = wx.BoxSizer(wx.VERTICAL)
 
@@ -119,6 +135,14 @@ class ProgressDialog(wx.Dialog):
 
     def _on_cancel(self, _event=None):
         self.cancelled = True
+        if self._cancel_hook is not None:
+            # The window has its own idea of "cancelled", and the sentence at the
+            # end depends on it: without this the user is told their PDF was
+            # unreadable when they simply stopped it.
+            try:
+                self._cancel_hook()
+            except Exception:
+                pass
         self.step("Cancelling...")
 
     def step(self, text, fraction=None):
@@ -291,18 +315,10 @@ class ListenDialog(wx.Dialog):
             if dialog.ShowModal() != wx.ID_OK:
                 return
             target = dialog.GetPath()
-        self.status.SetLabel("Writing the audio file, please wait.")
+        self.status.SetLabel("Writing the audio file, please wait. This can take a "
+                             "minute on a slow machine.")
         text = "\n".join(self.lines)
-
-        def work():
-            try:
-                self.speaker.save_wav(text, target)
-            except Exception as exc:  # noqa: BLE001
-                wx.CallAfter(self.status.SetLabel, speech_error(exc))
-            else:
-                wx.CallAfter(self.status.SetLabel, "Saved the audio to %s" % target)
-
-        threading.Thread(target=work, daemon=True).start()
+        write_audio(self.speaker, text, target, self.status.SetLabel)
 
     def on_close(self, _event=None):
         self.playing = False
@@ -809,17 +825,19 @@ class MainFrame(wx.Frame):
         # Two PDFs can share a name, and a previous run leaves its .docx behind:
         # every input gets its own name and nothing already on disk is replaced.
         targets = unique_output_names(self.files, self.output_dir)
-        renamed = [(path, out) for path, out, changed in targets if changed]
+        renamed = [(path, out, reason) for path, out, reason in targets if reason]
         if renamed:
-            self.say("These files would have written the same Word file, so each gets "
-                     "its own name: %s" % "; ".join(
-                         "%s becomes %s" % (path.name, out.name) for path, out in renamed))
+            self.say("The Word file gets a different name, because %s: %s" % (
+                renamed[0][2],
+                "; ".join("%s becomes %s" % (path.name, out.name)
+                          for path, out, _reason in renamed)))
 
         self._busy = True
         self._cancelled = False
         self._update_buttons()
         dialog = ProgressDialog(self, "Converting %d file%s" % (
-            len(targets), "" if len(targets) == 1 else "s"))
+            len(targets), "" if len(targets) == 1 else "s"),
+            on_cancel=self._mark_cancelled)
         self._progress = dialog
         threading.Thread(target=self._convert_worker, args=(dialog, targets), daemon=True).start()
         dialog.ShowModal()
@@ -875,7 +893,8 @@ class MainFrame(wx.Frame):
         if failed:
             parts.append("%d file%s could not be converted: %s" % (
                 len(failed), "" if len(failed) == 1 else "s",
-                "; ".join("%s: %s" % (name, error) for name, error in failed)))
+                "; ".join(error if name in error else "%s: %s" % (name, error)
+                          for name, error in failed)))
         if not parts:
             if self._cancelled:
                 parts.append("Cancelled. Nothing was converted, and nothing was "
@@ -893,14 +912,18 @@ class MainFrame(wx.Frame):
         if self._automate:
             wx.CallLater(900, self._capture_and_exit)
 
+    def _mark_cancelled(self):
+        """Remember that the user stopped this batch, and say what happens next."""
+        self._cancelled = True
+        self.say("Stopping after the page being read. This window closes by "
+                 "itself in a few seconds even if the page is slow.")
+        wx.CallLater(5000, self._close_progress_if_stuck, self._progress)
+
     def on_cancel(self, _event=None):
         if self._progress is not None:
             self._progress.cancelled = True
-            self._cancelled = True
-            self.say("Stopping after the page being read. This window closes by "
-                     "itself in a few seconds even if the page is slow.")
             # A slow page must never trap the user in a modal dialog.
-            wx.CallLater(5000, self._close_progress_if_stuck, self._progress)
+            self._mark_cancelled()
         elif self._downloading:
             self._stop_download = True
             self.say("Stopping the model download.")
@@ -948,18 +971,10 @@ class MainFrame(wx.Frame):
             if dialog.ShowModal() != wx.ID_OK:
                 return
             target = dialog.GetPath()
-        self.say("Writing the audio file. This can take a while.")
+        self.say("Writing the audio file. This can take a minute on a slow machine.")
         text = "\n".join(reader.document_lines(self.last_output))
-
-        def work():
-            try:
-                self.speaker.save_wav(text, target)
-            except Exception as exc:  # noqa: BLE001
-                wx.CallAfter(self.say, speech_error(exc), True, True)
-            else:
-                wx.CallAfter(self.say, "Saved the audio to %s" % target, True, True)
-
-        threading.Thread(target=work, daemon=True).start()
+        write_audio(self.speaker, text, target,
+                    lambda message: self.say(message, True, True))
 
     # ----------------------------------------------------------------- help
     def on_shortcuts(self, _event=None):

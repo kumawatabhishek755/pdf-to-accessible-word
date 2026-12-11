@@ -147,6 +147,14 @@ def download_models(progress=None, cancel=None) -> Path:
     thread.join()
 
     if cancelled:
+        # The transfer is not interruptible, so cancelling waits for it: by the
+        # time we get here the models may well be complete on disk.  Asking the
+        # user to fetch 89 MB they already have would be its own small lie.
+        if models_present():
+            if progress:
+                progress(1.0, "The download finished before it could be stopped, so "
+                              "the OCR models are ready.")
+            return Path(result["path"]) if result.get("path") else _snapshot_path()
         raise ConversionCancelled("The download was cancelled before it finished.")
     if error:
         exc = error[0]

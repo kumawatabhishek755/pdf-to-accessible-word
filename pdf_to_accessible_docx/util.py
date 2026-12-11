@@ -72,15 +72,28 @@ def unique_output_names(inputs, out_dir, suffix=".docx"):
     rows = []
     for path in inputs:
         base = path.stem
-        if counts[path.stem.lower()] > 1 and path.parent.name:
+        same_name = counts[path.stem.lower()] > 1
+        if same_name and path.parent.name:
             base = "%s - %s" % (path.stem, path.parent.name)
         candidate = base + suffix
         number = 2
-        while candidate.lower() in taken or (out_dir / candidate).exists():
+        taken_by_batch = candidate.lower() in taken
+        already_there = (out_dir / candidate).exists()
+        while taken_by_batch or already_there:
             candidate = "%s (%d)%s" % (base, number, suffix)
             number += 1
+            taken_by_batch = candidate.lower() in taken
+            already_there = (out_dir / candidate).exists()
         taken.add(candidate.lower())
-        rows.append((path, out_dir / candidate, candidate != path.stem + suffix))
+        if candidate == path.stem + suffix:
+            reason = None
+        elif same_name:
+            reason = "another PDF in the list has the same name"
+        elif already_there:
+            reason = "a Word file with that name is already in the output folder"
+        else:
+            reason = "a Word file with that name is already in the output folder"
+        rows.append((path, out_dir / candidate, reason))
     return rows
 
 

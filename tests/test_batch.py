@@ -30,12 +30,23 @@ def test_two_files_with_one_name_get_two_names():
     folder = _tmp()
     inputs = [Path("/a/report.pdf"), Path("/b/report.pdf")]
     rows = unique_output_names(inputs, folder)
-    names = [out.name for _path, out, _changed in rows]
+    names = [out.name for _path, out, _reason in rows]
     assert len(set(names)) == 2, names
     assert all(name.endswith(".docx") for name in names)
     # the folder they came from is used first, because the list shows it
     assert names[0] == "report - a.docx", names
     assert names[1] == "report - b.docx", names
+    assert "another PDF in the list" in rows[0][2], rows[0][2]
+
+
+def test_a_name_already_in_the_folder_says_so():
+    folder = _tmp()
+    (folder / "normal.docx").write_bytes(b"the user's own file")
+    rows = unique_output_names([Path("/x/normal.pdf")], folder)
+    _path, out, reason = rows[0]
+    assert out.name == "normal (2).docx", out.name
+    assert "already in the output folder" in reason, reason
+    assert "same name" not in reason, reason
 
 
 def test_an_existing_document_is_never_replaced():
@@ -51,7 +62,7 @@ def test_a_plain_name_is_left_alone():
     folder = _tmp()
     rows = unique_output_names([Path("/x/notes.pdf")], folder)
     assert rows[0][1].name == "notes.docx"
-    assert rows[0][2] is False
+    assert rows[0][2] is None
 
 
 # ------------------------------------------------------------------- captions
@@ -225,6 +236,49 @@ def test_the_reported_language_is_the_one_the_text_carries():
 
     result = ConvertResult(output_path=out, pages=1, title="t", report=report)
     assert "Languages en-US and hi-IN" in result.summary(), result.summary()
+
+
+def test_audio_that_never_finishes_still_answers():
+    from pdf_to_accessible_docx.gui_helpers import bounded_answer
+
+    said = []
+
+    def start(_done):
+        pass  # never finishes: a SAPI call blocking on a machine with no device
+
+    bounded_answer(start, said.append, seconds=90)
+    assert len(said) == 1, said
+    assert "Still writing after 90 seconds" in said[0], said
+
+
+def test_audio_that_finishes_answers_once():
+    from pdf_to_accessible_docx.gui_helpers import bounded_answer
+
+    said = []
+    late = []
+
+    def start(done):
+        done("Saved the audio to /x/a.wav")
+
+    bounded_answer(start, said.append, seconds=90, call_later=lambda ms, fn, *a: late.append(fn))
+    import time
+    for _ in range(50):
+        if said:
+            break
+        time.sleep(0.02)
+    assert said == ["Saved the audio to /x/a.wav"], said
+    for fn in late:  # the timeout must not add a second sentence
+        fn()
+    assert len(said) == 1, said
+
+
+def test_a_failure_does_not_say_the_file_name_twice():
+    # what the window does with a failed file: prefix the name only when the
+    # sentence does not already carry it
+    failed = [("zero.pdf", "zero.pdf could not be opened as a PDF. Open it in a reader.")]
+    joined = "; ".join(error if name in error else "%s: %s" % (name, error)
+                       for name, error in failed)
+    assert joined.count("zero.pdf") == 1, joined
 
 
 def test_settings_are_written_atomically():

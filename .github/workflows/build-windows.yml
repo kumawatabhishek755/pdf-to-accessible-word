@@ -569,27 +569,28 @@ jobs:
           # name, and nobody holding the file can tell which they have - which
           # is exactly what happened with 1.0.1.  A change to the app needs a new
           # version, not a new upload.
-          if gh release view v1.0.4 >/dev/null 2>&1; then
+          if gh release view v1.0.5 >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "v1.0.4 is already published; this run leaves it as it is."
+            echo "v1.0.5 is already published; this run leaves it as it is."
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "v1.0.4 has not been published yet; this run publishes it."
+            echo "v1.0.5 has not been published yet; this run publishes it."
           fi
 
       - uses: softprops/action-gh-release@v2
         if: steps.published.outputs.exists == 'false'
         with:
-          tag_name: v1.0.4
-          name: PDF to Accessible Word 1.0.4
+          tag_name: v1.0.5
+          name: PDF to Accessible Word 1.0.5
           body: |
-            1.0.4 finishes four things in 1.0.3 that the audit found half done.
-            Cancelling a conversion can no longer close the app by itself on a page
-            that takes a while; cancelling the model download now really stops it,
-            and the window says it is stopping until the transfer has stopped; the
-            sentence you hear after a conversion reports the language the text is
-            actually tagged with, not the style's default; and a failed model
-            download is said once instead of twice.
+            1.0.5 fixes four more things the audit found in 1.0.4. Cancelling from
+            the progress window now says the conversion was cancelled, instead of
+            telling you your PDF held no readable text; Save audio always comes back
+            with a sentence, even on a machine whose speech engine hangs; the
+            message about a name already being taken says which of the two reasons
+            it is; and if a cancelled model download had already finished, the app
+            says the models are ready rather than asking you to fetch 89 MB you
+            already have.
 
             Everything 1.0.3 fixed is still fixed: no Word file you already have is
             replaced, two PDFs with the same name get two names, a damaged or
@@ -603,7 +604,7 @@ jobs:
 
             **Two downloads, pick one**
 
-            * `PDF-to-Accessible-Word-Setup-1.0.4.exe` - the installer. Start
+            * `PDF-to-Accessible-Word-Setup-1.0.5.exe` - the installer. Start
               menu entry, and it keeps your settings in your own user folder.
             * `PDF-to-Accessible-Word-Portable-Windows.zip` - no installation.
               Unzip it anywhere and run the exe inside. Everything, including
