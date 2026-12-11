@@ -109,6 +109,17 @@ jobs:
       - name: Build the installer
         run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\installer.iss'
 
+      - name: Put the freeze file beside the installer
+        shell: pwsh
+        # The release job unpacks the artifact into dist/ and then publishes
+        # dist/*.exe.  An artifact built from two paths that do not share a
+        # folder arrives nested (dist/dist/...), the glob matches nothing, and
+        # 1.0.6 went out with the installer missing.  Everything the release
+        # needs lives under dist/.
+        run: |
+          Copy-Item requirements-freeze.txt dist\requirements-freeze.txt -Force
+          Get-Item dist\requirements-freeze.txt | Select-Object Name, Length
+
       - name: Build the portable zip
         shell: pwsh
         run: |
@@ -147,7 +158,7 @@ jobs:
           name: windows-installer
           path: |
             dist/*.exe
-            requirements-freeze.txt
+            dist/requirements-freeze.txt
 
       - name: Upload the portable zip
         uses: actions/upload-artifact@v4
@@ -568,7 +579,19 @@ jobs:
           path: dist
 
       - name: Show what will be published
-        run: ls -l dist
+        shell: bash
+        # The notes promise an installer and a portable zip.  If either is not
+        # here, this job fails instead of publishing a release with a dead link.
+        run: |
+          ls -l dist
+          set -e
+          exe=$(ls dist/*.exe 2>/dev/null | head -1 || true)
+          zip=$(ls dist/*.zip 2>/dev/null | head -1 || true)
+          if [ -z "$exe" ]; then echo "no installer exe in dist"; exit 1; fi
+          if [ -z "$zip" ]; then echo "no portable zip in dist"; exit 1; fi
+          if [ ! -f dist/requirements-freeze.txt ]; then echo "no requirements-freeze.txt in dist"; exit 1; fi
+          echo "installer: $(stat -c%s "$exe") bytes"
+          echo "zip: $(stat -c%s "$zip") bytes"
 
       - name: Has this version been published already?
         id: published
@@ -580,45 +603,30 @@ jobs:
           # name, and nobody holding the file can tell which they have - which
           # is exactly what happened with 1.0.1.  A change to the app needs a new
           # version, not a new upload.
-          if gh release view v1.0.6 >/dev/null 2>&1; then
+          if gh release view v1.0.7 >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "v1.0.6 is already published; this run leaves it as it is."
+            echo "v1.0.7 is already published; this run leaves it as it is."
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "v1.0.6 has not been published yet; this run publishes it."
+            echo "v1.0.7 has not been published yet; this run publishes it."
           fi
 
       - uses: softprops/action-gh-release@v2
         if: steps.published.outputs.exists == 'false'
         with:
-          tag_name: v1.0.6
-          name: PDF to Accessible Word 1.0.6
+          tag_name: v1.0.7
+          name: PDF to Accessible Word 1.0.7
           body: |
-            1.0.6 fixes what a static analysis of the real code found. A page the
-            OCR engine could not read is no longer lost: the document marks where it
-            was, the result says how many pages are missing, and the page count no
-            longer implies they are there. One stray control character can no longer
-            kill a conversion. Ctrl+L and Ctrl+S say so when the Word file has been
-            moved or deleted, instead of closing the app. Closing the window during a
-            conversion asks first. A scanned PDF whose heading levels could not be
-            read now says so instead of implying structure it invented. An incomplete
-            model folder is reported as incomplete models rather than as an unreadable
-            PDF. Dependencies are pinned, the exact freeze is attached to this
-            release, and the build now runs a linter that fails on an undefined name.
-
-            Everything 1.0.3 fixed is still fixed: no Word file you already have is
-            replaced, two PDFs with the same name get two names, a damaged or
-            password-protected PDF says so in one sentence, each paragraph carries
-            its own language, a table with no header row has none invented for it,
-            and the window can keep page headers and footers and tell you how many
-            it left out when it does not.
-
-            Windows app that turns a PDF into a Word file a screen reader can
-            read: real headings, real tables, real lists.
+            1.0.7 changes no code. The README is written in English only now, in
+            the shape an open-source project's README usually takes, so the first
+            screen tells a stranger what the app is, what it needs and how to run
+            it. Hindi support is unchanged: Hindi PDFs convert as before, the
+            app's own screens are still in Hindi and English, and Listen still
+            says plainly when Windows has no Hindi voice.
 
             **Two downloads, pick one**
 
-            * `PDF-to-Accessible-Word-Setup-1.0.6.exe` - the installer. Start
+            * `PDF-to-Accessible-Word-Setup-1.0.7.exe` - the installer. Start
               menu entry, and it keeps your settings in your own user folder.
             * `PDF-to-Accessible-Word-Portable-Windows.zip` - no installation.
               Unzip it anywhere and run the exe inside. Everything, including
@@ -634,16 +642,13 @@ jobs:
             are asked about first. Source:
             https://github.com/saralhq/pdf-to-accessible-word
 
-            Tested before this release was published, on GitHub's
-            `windows-latest` runners: the headless tests convert four real PDFs;
-            the packaged exe passes its self test; the extracted portable zip is
-            run with no installation and converts a PDF with its own models in
-            its own folder; and the window is driven on a real Windows desktop
-            through UI Automation, the same accessibility tree a screen reader
-            reads - 37 checks covering every button and its shortcut, all seven
-            tab stops, F1, Ctrl+O, Ctrl+Enter, the first-run model dialog, the
-            live status through a whole conversion and a real .docx written.
-            The release is published only after those checks pass.
+            Every push builds the app, the installer and the portable zip on
+            GitHub's `windows-latest` runners and then uses them: the headless
+            tests convert real PDFs, the packaged exe passes its self test, the
+            extracted portable zip converts a page with its own models in its own
+            folder, and the window is driven on a real Windows desktop through UI
+            Automation, the same accessibility tree a screen reader reads. The
+            release is published only after those checks pass.
 
             **Known limits:** stock Windows has no Hindi voice, so Listen says so
             in Hindi and English instead of reading Hindi in an English voice

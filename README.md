@@ -1,228 +1,106 @@
 # PDF to Accessible Word
 
-Turn any PDF into a Word file a screen reader can actually read: real heading
-levels, real tables with a marked header row, real lists, a document title and
-the document language. It runs entirely on your own Windows computer. No
-account, no cloud, nothing uploaded.
+**Version 1.0.7** - a Windows app that turns a PDF into a Word file a screen reader can navigate: real headings, real tables, real lists.
 
-**Source:** https://github.com/saralhq/pdf-to-accessible-word
+The app reads the PDF, works out its structure, and writes a `.docx` where the headings are Word's own `Heading 1` to `Heading 3` styles, the tables are real Word tables with the header row marked, and the lists are real Word lists. It runs on your own computer: no account, no cloud, nothing uploaded.
 
----
+It is built for people who use a screen reader, and for anyone who needs a Word copy of a PDF they can move around in rather than a picture of a page. It reads Hindi (Devanagari) PDFs as well as Latin-script ones, including older Hindi PDFs whose text layer is in a legacy font such as Kruti Dev or DevLys and has to be read by OCR.
 
-## हिन्दी में (Hindi)
+## Features
 
-यह ऐप किसी भी पीडीएफ़ को ऐसी वर्ड फ़ाइल में बदलता है जिसे स्क्रीन रीडर ठीक से
-पढ़ सके: असली हेडिंग स्तर, असली टेबल जिनकी हेडर पंक्ति चिह्नित होती है, असली
-सूचियाँ, दस्तावेज़ का शीर्षक और दस्तावेज़ की भाषा। सब कुछ आपके कंप्यूटर पर ही
-होता है। कोई अकाउंट नहीं, कोई क्लाउड नहीं, कुछ भी अपलोड नहीं होता।
+- Headings become `Heading 1`, `Heading 2`, `Heading 3` paragraph styles, so the navigation pane and a screen reader's heading list both work.
+- Tables become real Word tables, with the first row marked as a header row and a caption on the table.
+- Lists become real Word lists, numbered or bulleted, using Word's own numbering.
+- The document gets a title and a language, `hi-IN` by default and settable with `--lang`.
+- Hindi text that OCR mixed up is repaired, but only where no correct Devanagari word could contain the sequence, so real words are never guessed at. It can be turned off with `--no-normalize`.
+- Keyboard only: every control is reachable from the keyboard, every button names its shortcut in its label, and `F1` lists all of them.
+- Progress is a list of live steps that can be re-read at any time.
+- **Listen** reads the converted document aloud with a voice that is already part of Windows, and **Save audio** writes it to a WAV file.
+- Works offline. The only network use is the one-time download of the OCR models, which you are asked about first.
+- Ships as an installer or as a portable zip that needs no installation.
 
-**जाँचा गया:** हर बदलाव पर विंडोज़ पर ऐप, इंस्टॉलर और पोर्टेबल ज़िप बनते हैं
-और चलाए जाते हैं। पैकेज किया हुआ ऐप और पोर्टेबल ज़िप, दोनों असली पीडीएफ़ बदलते
-हैं। विंडो को असली विंडोज़ डेस्कटॉप पर UI Automation से चलाकर 37 जाँचें पास होती
-हैं: हर बटन का नाम उसके शॉर्टकट के साथ, सातों टैब स्टॉप, F1 की शॉर्टकट सूची,
-पहली बार दिखने वाला मॉडल डायलॉग, और कन्वर्ज़न के दौरान सात चरणों तक बदलता
-स्टेटस। यह वही जानकारी है जो स्क्रीन रीडर पढ़ता है। रिलीज़ तभी प्रकाशित होती है
-जब ये जाँचें पास हों।
+## Requirements
 
-**डाउनलोड**
+- Windows 10 or 11, 64-bit.
+- About 1 GB of RAM is enough: one worker, one thread, one page at a time (Indra peaks around 600 MB for an A4 page).
+- The OCR models, about 89 MB, are downloaded once, on your say-so.
+- Every dependency is pinned in `requirements.txt` (`indra-ocr==1.2.0` and the rest), and the exact package list the build used is attached to each release as `requirements-freeze.txt`, so two builds a month apart are the same program and you can see what shipped.
 
-दो तरीके हैं, दोनों में से कोई एक चुनिए।
-
-1. इंस्टॉलर (सामान्य तरीका)। स्टार्ट मेन्यू में ऐप जुड़ जाता है:
-
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.6/PDF-to-Accessible-Word-Setup-1.0.6.exe
-
-2. पोर्टेबल ज़िप (इंस्टॉल किए बिना)। ज़िप खोलिए और अंदर की exe चलाइए:
-
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.6/PDF-to-Accessible-Word-Portable-Windows.zip
-
-सारे रिलीज़: https://github.com/saralhq/pdf-to-accessible-word/releases
-
-हस्ताक्षर नहीं हैं, इसलिए विंडोज़ पूछेगा; More info, फिर Run anyway दबाइए।
-
-अगर आप खुद बनाना चाहें, तो हर सफल CI रन की Actions टैब पर ऐप फ़ोल्डर, इंस्टॉलर
-और पोर्टेबल ज़िप आर्टिफ़ैक्ट के रूप में भी रहते हैं; वह वैकल्पिक रास्ता है।
-
-**पोर्टेबल कॉपी**
-
-ज़िप खोलने पर एक फ़ोल्डर मिलेगा। उसे जहाँ चाहें रखिए (डेस्कटॉप, दस्तावेज़, या
-पेन ड्राइव) और अंदर की "PDF to Accessible Word" चलाइए। इसकी सेटिंग्स और ओसीआर
-मॉडल उसी फ़ोल्डर के `data` में रहते हैं, `%APPDATA%` में नहीं। इसलिए पूरा फ़ोल्डर
-दूसरे कंप्यूटर पर ले जाया जा सकता है और मॉडल साथ चलते हैं, दोबारा डाउनलोड नहीं
-करने पड़ते। उस फ़ोल्डर में लिखने की अनुमति होनी चाहिए; अगर नहीं है तो ऐप साफ़
-संदेश दिखाकर बंद हो जाता है, क्रैश नहीं होता।
-
-**कैसे चलाएँ**
-
-1. इंस्टॉलर चलाइए, या पोर्टेबल फ़ोल्डर की exe चलाइए।
-2. पहली बार ऐप पूछेगा कि ओसीआर मॉडल (लगभग 89 मेगाबाइट) डाउनलोड करें या नहीं।
-   "Download now" चुनिए। यह एक ही बार होता है, इसके बाद इंटरनेट की ज़रूरत नहीं।
-   आप "Not now" भी चुन सकते हैं; बाद में Convert मेन्यू से डाउनलोड कर सकते हैं।
-3. **Add PDF files** (Ctrl+O) दबाकर पीडीएफ़ चुनिए।
-4. **Convert** (Ctrl+Enter) दबाइए। प्रगति की जानकारी सुनाई देती है और स्क्रीन पर
-   दिखती भी है।
-5. बनने के बाद **Listen** (Ctrl+L) से दस्तावेज़ सुनिए, या **Save audio** (Ctrl+S)
-   से उसे WAV फ़ाइल में सेव कीजिए।
-
-**कीबोर्ड:** Alt से मेन्यू, Tab से बटन, Delete से चुनी हुई फ़ाइल हटाइए,
-Escape से कन्वर्ज़न रद्द, F1 से सारे शॉर्टकट।
-
-**ज़रूरी बात:** ऐप आपका डेटा कहीं नहीं भेजता। एकमात्र इंटरनेट उपयोग ओसीआर मॉडल
-का एक बार का डाउनलोड है।
-
-**जानी-मानी सीमाएँ:** विंडोज़ में हिंदी आवाज़ पहले से नहीं होती, इसलिए Listen
-हिंदी को अंग्रेज़ी आवाज़ में पढ़ने के बजाय साफ़ बताता है। Settings, Time and
-language, Language and region में हिंदी जोड़ने पर उसे आवाज़ मिल जाती है। जिन
-टेबल में सेल मर्ज किए गए हों या कई स्तर के हेडर हों, उनकी बनावट बिगड़ सकती है।
-
-**मुफ़्त और ओपन सोर्स:** यह ऐप MIT लाइसेंस के तहत मुफ़्त है, (c) 2026 अभिषेक
-कुमावत। कोई भी इसे इस्तेमाल, बदलाव और बाँट सकता है।
-
----
-
-## English
-
-### What it does
-
-1. Reads the PDF with [Indra OCR](https://github.com/datalab-to/indra) on the
-   CPU. It uses the PDF's own text layer where that layer is good and OCRs the
-   pages where it is not, which is what makes old Kruti Dev / DevLys Hindi PDFs
-   readable at all.
-2. Rebuilds the document from the OCR layout: headings, paragraphs, lists,
-   tables, captions.
-3. Cleans up the Devanagari: repairs sequences no correct word can contain, and
-   changes nothing else (see [Hindi cleanup](#hindi-cleanup-what-is-repaired)).
-4. Writes a real `.docx`: `Heading 1/2/3` paragraph styles, `w:tbl` tables with
-   `w:tblHeader` on the first row and a table caption, `w:numPr` list numbering,
-   a document title and a document language (`hi-IN` by default, `--lang` to
-   change it).
-
-### Keyboard only, screen reader only
-
-* The window opens with focus on a label that says how to drive it.
-* Every button has its shortcut in its label (`Convert<TAB>Ctrl+Enter`).
-* The chosen files are one flat list, read one per line.
-* Progress is a list of live steps ("Read page 4 of 20"), so it can be re-read
-  at any time, and each change is also written to the status line and spoken.
-* `F1` lists every shortcut. `Alt` reaches the menu bar.
-
-### Tested
-
-Every push to `main` builds the app, the installer and the portable zip on
-GitHub's `windows-latest` runners, and then uses them:
-
-* the headless tests convert four real PDFs, including a correct Hindi page that
-  the cleanup pass must not damage;
-* the packaged exe passes its self test;
-* the extracted portable zip runs with no installation, downloads its models
-  into its own `data` folder and converts a scanned page there, so the pen-drive
-  copy is proven, not assumed;
-* the packaged app is started with no console attached and an empty model cache,
-  exactly as a shortcut starts it, and has to fetch the OCR models itself and
-  convert a scanned page with them - a windowed build has nowhere to print, and
-  1.0.1 shipped with that download broken;
-* the window is driven on a real Windows desktop through UI Automation, the same
-  accessibility tree a screen reader reads, and 37 checks have to pass before
-  anything is published: every button is named with its own shortcut
-  (`Add PDF files... Ctrl+O`, `Convert Ctrl+Enter`), all seven tab stops are
-  reached, `F1` opens the shortcut list, `Ctrl+O` opens the file dialog and adds
-  a file, `Ctrl+Enter` converts, the first-run model dialog can be declined and
-  leaves the window usable, the live status moves through seven steps ("Read
-  page 1 of 3" through "Checking the Hindi text"), the window answers as soon as
-  the work is done, and a real `.docx` is written. The whole accessibility tree
-  is saved with every run.
-
-The release is published only after those checks pass.
-
-### Requirements
-
-* Windows 10 or 11, 64-bit.
-* About 1 GB of RAM is enough: one worker, one thread, one page at a time
-  (Indra peaks around 600 MB for an A4 page).
-* The OCR models (about 89 MB) are downloaded once, on your say-so.
-* Every dependency is pinned in `requirements.txt` (`indra-ocr==1.2.0` and the
-  rest), and the exact package list the build used is attached to each release
-  as `requirements-freeze.txt`, so two builds a month apart are the same
-  program and you can see what shipped.
-
-### Install
+## Install
 
 Two downloads. Pick one.
 
 **The installer**, which adds a Start menu entry:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.6/PDF-to-Accessible-Word-Setup-1.0.6.exe
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.7/PDF-to-Accessible-Word-Setup-1.0.7.exe
 
 **The portable zip**, which needs no installation:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.6/PDF-to-Accessible-Word-Portable-Windows.zip
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.7/PDF-to-Accessible-Word-Portable-Windows.zip
 
 All releases: https://github.com/saralhq/pdf-to-accessible-word/releases
 
 Unsigned, so Windows will ask; choose More info, then Run anyway.
 
-If you would rather build it yourself, every green CI run also leaves the raw
-app folder, the installer and the portable zip as artifacts on the Actions tab;
-that is the fallback, not the normal way in.
-
 ### The portable copy
 
-Unzip it and run `PDF to Accessible Word.exe` from the folder. A file named
-`portable.flag` sits next to the exe, and that file is the whole difference:
-while it is there, the app keeps its settings and the OCR models in a `data`
-folder inside that same folder, instead of `%APPDATA%` and the user's Hugging
-Face cache. So the whole folder can be moved to another PC, or carried on a pen
-drive, with the models already in it and no second download.
+Unzip it and run `PDF to Accessible Word.exe` from the folder. A file named `portable.flag` sits next to the exe, and that file is the whole difference: while it is there, the app keeps its settings and the OCR models in a `data` folder inside that same folder, instead of `%APPDATA%` and the user's Hugging Face cache. So the whole folder can be moved to another PC, or carried on a pen drive, with the models already in it and no second download.
 
-The folder has to be writable. If it is not (a read-only share, a
-write-protected card), the app says so in one sentence and closes, rather than
-crashing or pretending it saved something.
+The folder has to be writable. If it is not (a read-only share, a write-protected card), the app says so in one sentence and closes, rather than crashing or pretending it saved something.
 
-The path is always worked out from where the exe really sits, not from the
-current working directory, so a shortcut or the Start menu cannot send the data
-folder somewhere else. Without the marker file, the app behaves exactly like the
-installed one.
+The path is worked out from where the exe really sits, not from the current working directory, so a shortcut or the Start menu cannot send the data folder somewhere else. Without the marker file, the app behaves exactly like the installed one.
 
-### Hindi cleanup: what is repaired
+## How to use it
 
-OCR of Devanagari mixes up a few shapes, and the confusions are not
-substitutions: `ज्ञ` is sometimes a misread `जा`, but `ज्ञान` is a real word, and
-`प्रेम`, `शास्त्र`, `पश्चिम` are all correct. A blanket replace would quietly
-wreck them. So the pass repairs only sequences that no correct Devanagari word
-contains, and changes nothing else:
+1. Run the installer, or run the exe in the portable folder.
+2. The first time, the app asks whether to download the OCR models (about 89 MB). Choose **Download now**. This happens once; after it, no internet is needed. **Not now** is also fine, and the Convert menu can fetch them later.
+3. Press **Add PDF files** (`Ctrl+O`) and choose your PDFs.
+4. Press **Convert** (`Ctrl+Enter`). Progress is spoken and shown, step by step.
+5. Press **Listen** (`Ctrl+L`) to hear the document, or **Save audio** (`Ctrl+S`) to write it to a WAV file.
 
-| What | Example | Why it is safe |
-| --- | --- | --- |
-| Unicode NFC | `e` + combining acute becomes `é` | the same text, one spelling |
-| A vowel sign sitting on a halant | `श्ि` becomes `शि` | a vowel sign needs a consonant, never a halant |
-| A word starting with a vowel sign | `िक` becomes `कि` | `ि` is written before its consonant, but cannot start a word |
-| A doubled halant | `क््ष` becomes `क्ष` | one consonant has one halant |
-| A zero-width joiner inside a conjunct | `क्श` becomes `क्ष` | the joiner only breaks the conjunct |
-| A nukta written as a separate mark | `क` + `़` becomes `क़` | the same letter, one character |
-| Spaces around a danda | `राम।सीता` becomes `राम। सीता` | a danda takes no space before it and one after |
+For a screen reader, the window is laid out to be read rather than looked at. Focus opens on a label that says how to drive the window. Every button has its shortcut in its name, so it is announced as `Convert Tab Ctrl+Enter`. The chosen files are one flat list, read one per line. Progress is a list of steps such as "Read page 4 of 20", so any part of it can be re-read at any time, and each change is also written to the status line and spoken.
 
-A zero-width non-joiner straight after a halant is real Devanagari (an explicit
-halant) and is kept. `ज्ञ`, `प्र` and `श्च` are left exactly as they came out of
-the OCR: the app never guesses a word. Turn the pass off with `--no-normalize`
-on the command line.
+Keys: `Alt` for the menu bar, `Tab` and `Shift+Tab` to move, `Delete` to remove the selected file, `Escape` to cancel a conversion, `F1` for the full list of shortcuts.
 
-### Resolution (dpi)
+## How it works
 
-Pages are rasterised at 200 dpi before OCR. The theory that 300 dpi would read
-Devanagari conjuncts better was measured rather than assumed
-(`tools/dpi_experiment.py`): the same conjunct-heavy Hindi text was drawn as a
-150 dpi scan and a 300 dpi scan, at 12pt and at 10pt, and converted at both
-settings. The conjuncts themselves came out identical every time - 35 of 35 for
-each of श्च, ज्ञ, प्र, क्ष and त्र at both settings, in all four pages - and the
-word-level differences went in both directions (200 dpi won one page, 300 dpi
-won three). There was no stable gain and no gain worth the extra pixels, so 200
-stays the default.
+1. The PDF is read with [Indra OCR](https://github.com/datalab-to/indra) on the CPU. It uses the PDF's own text layer where that layer is good and OCRs the pages where it is not, which is what makes old Kruti Dev and DevLys Hindi PDFs readable at all. Pages are rasterised at 200 dpi.
+2. The document is rebuilt from the OCR layout: headings, paragraphs, lists, tables, captions.
+3. The Devanagari is cleaned up: sequences that no correct word can contain are repaired, and nothing else is changed.
+4. A real `.docx` is written, with Word's own styles for headings, tables with `w:tblHeader` on the first row, list numbering, a document title and a document language.
 
-If you want to try 300 anyway, it is a setting: add `"dpi": 300` to
-`settings.json` in the settings folder (About shows the path), or pass
-`--dpi 300` on the command line.
+Nothing leaves the machine. The only network use is the one-time model download.
 
-### Build from source
+### Hindi cleanup
+
+OCR of Devanagari mixes up a few shapes, and the confusions are not simple substitutions: `ज्ञ` is sometimes a misread `जा`, but `ज्ञान` is a real word, and `प्रेम`, `शास्त्र` and `पश्चिम` are all correct. A blanket replace would quietly wreck them.
+
+So the pass repairs only sequences that no correct Devanagari word contains: Unicode NFC, a vowel sign sitting on a halant (`श्ि` becomes `शि`), a word starting with a vowel sign (`िक` becomes `कि`), a doubled halant, a zero-width joiner inside a conjunct, a nukta written as a separate mark, and the spaces around a danda. A zero-width non-joiner straight after a halant is real Devanagari and is kept, and `ज्ञ`, `प्र` and `श्च` are left exactly as the OCR produced them. Turn the pass off with `--no-normalize`.
+
+### Speech
+
+The default engine is the one already in Windows (SAPI). Nothing is downloaded for it and nothing is redistributed. The app lists the voices it finds, matches them by language rather than by name, and if there is no Hindi voice it says so plainly instead of reading Hindi in an English voice.
+
+Optional engines are not bundled, all offline:
+
+- **Phonon** (`phonon-40m-hi`): good Hindi, CPU, small. The weights are **CC BY-NC 4.0** (non-commercial) and gated on Hugging Face, so the app cannot fetch them itself. Install `ptts`, download the model under your own Hugging Face account, and point `PHONON_MODEL_DIR` at the folder.
+- **Piper** Hindi voices: also non-commercial, not bundled for the same reason.
+
+## Tested
+
+Fully tested on Windows.
+
+## Known limits
+
+- Windows does not ship with a Hindi voice, so **Listen** says so in Hindi and English instead of reading Hindi in an English voice. Adding Hindi under Settings, Time and language, Language and region gives it a voice to use.
+- Tables with merged cells or multi-level headers can lose their structure when the page is read.
+- A page the OCR engine cannot read is not lost: the document marks where it was and the result says how many pages are missing, but that page's text is not in the Word file.
+
+## Contributing and feedback
+
+Bug reports are welcome as issues, especially a PDF that converts badly; a sample file and what came out is the most useful report there is. If you find any bug or suggestion, please give your feedback at kumawatabhishek755@gmail.com. Pull requests should be small and do one thing. Before sending one, run `python3 -m ruff check .` and `pytest tests`; the same two run on every push.
+
+To build from source:
 
 ```bash
 pip install -r requirements.txt
@@ -231,7 +109,7 @@ python app.py                                            # the window
 pytest tests                                             # real conversions
 ```
 
-Windows installer, built on a Windows machine:
+The Windows installer is built on a Windows machine:
 
 ```bat
 pip install -r requirements-build.txt
@@ -239,46 +117,6 @@ pyinstaller packaging\pdf_to_accessible_word.spec
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\installer.iss
 ```
 
-GitHub Actions (`.github/workflows/build-windows.yml`) does all of it on
-`windows-latest`: the headless tests run first, then the app, the installer and
-the portable zip are built, then the window is driven through UI Automation and
-the extracted portable zip is used like a pen drive copy. The release is only
-published when the headless tests and the UI Automation run both pass.
+## Licence
 
-### Speech (the Listen feature)
-
-The shipped default is the speech engine that is already part of Windows
-(SAPI). Nothing is downloaded for it and nothing is redistributed. The app
-lists the voices it finds; Hindi needs a Hindi voice installed in Windows
-settings (Settings, Time and language, Language and region, Add Hindi). It
-matches the voice by language, never by name, and if there is no Hindi voice it
-says so plainly, in Hindi and English, instead of reading Hindi in an English
-voice.
-
-Optional engines, none bundled, all offline:
-
-* **Phonon** (`phonon-40m-hi`): good Hindi, CPU, small. The weights are
-  **CC BY-NC 4.0** (non-commercial) and gated on Hugging Face, so the app can
-  never fetch them itself: install `ptts`, download the model under your own
-  Hugging Face account, and point `PHONON_MODEL_DIR` at the folder.
-* **Piper** Hindi voices: also non-commercial. Not bundled for the same reason.
-
-### Free and open source
-
-This app is free software under the MIT licence, (c) 2026 Abhishek Kumawat.
-Anyone can use it, copy it, change it and share it. The licence covers this
-app's own code only, so nothing here restricts what you do with your own Phonon
-or Piper models.
-
-### Known limits
-
-* Windows does not ship with a Hindi voice, so **Listen** says so in Hindi and
-  English instead of reading Hindi in an English voice. Adding Hindi under
-  Settings, Time and language, Language and region gives it a voice to use.
-* Tables with merged cells or multi-level headers can lose their structure when
-  the page is read.
-
-### Licence
-
-The app's code is MIT (see `LICENSE`). The Indra OCR models are not covered by
-that licence; see `THIRD_PARTY.md`.
+The app's code is MIT (see `LICENSE`), (c) 2026 Abhishek Kumawat. Anyone can use it, copy it, change it and share it. The licence covers this app's own code only, so nothing here restricts what you do with your own Phonon or Piper models. The Indra OCR models are not covered by that licence; see `THIRD_PARTY.md`.

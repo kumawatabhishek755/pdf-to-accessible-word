@@ -1,0 +1,54 @@
+name: repair the 1.0.6 release notes
+
+# 1.0.6 went out without its installer.  The artifact that carried the exe was
+# built from two paths that did not share a folder, so it arrived nested one
+# level too deep, the release glob `dist/*.exe` matched nothing, and the page
+# advertised a download that was not there.  1.0.7 fixes the cause and carries
+# both files.  This job corrects the 1.0.6 page once; after that it finds the
+# installer absent and does nothing.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Point the 1.0.6 page at the download that exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          if ! gh release view v1.0.6 >/dev/null 2>&1; then
+            echo "v1.0.6 is not published; nothing to repair"
+            exit 0
+          fi
+          if gh release view v1.0.6 --json assets --jq '.assets[].name' | grep -q 'Setup-1.0.6.exe'; then
+            echo "the 1.0.6 installer is attached; nothing to repair"
+            exit 0
+          fi
+          gh release view v1.0.6 --json body --jq .body > old.md
+          python3 - <<'PY'
+          import pathlib
+          import sys
+
+          s = pathlib.Path('old.md').read_text(encoding='utf-8')
+          marker = '**Two downloads, pick one**'
+          start = s.find(marker)
+          if start == -1:
+              sys.exit('the notes no longer carry the downloads block; leaving them alone')
+          bullet = s.find('* `PDF-to-Accessible-Word-Setup-1.0.6.exe`', start)
+          keep = s.find('* `PDF-to-Accessible-Word-Portable-Windows.zip`', start)
+          if bullet == -1 or keep == -1 or keep < bullet:
+              sys.exit('the notes are not in the shape this repair expects; leaving them alone')
+          note = ('**The installer is not attached to this release.** 1.0.7 is the '
+                  'same program and carries both files; this page keeps the portable '
+                  'zip.\n\n')
+          pathlib.Path('new.md').write_text(s[:start] + note + s[keep:], encoding='utf-8')
+          print('notes rewritten')
+          PY
+          gh release edit v1.0.6 --notes-file new.md
+          echo "1.0.6 notes corrected"
