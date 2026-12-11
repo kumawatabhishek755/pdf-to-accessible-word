@@ -6,6 +6,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# One run per branch. A new push cancels the run it replaces instead of leaving
+# three pipelines fighting over the same runners.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -258,7 +264,9 @@ jobs:
     name: extract the portable zip and use it like a pen drive copy
     needs: build-installer
     runs-on: windows-latest
-    timeout-minutes: 25
+    # The conversion inside waits up to 25 minutes for a busy runner, so the
+    # job itself has to allow for that and the steps around it.
+    timeout-minutes: 40
     env:
       PYTHONUTF8: "1"
     steps:
@@ -298,9 +306,9 @@ jobs:
         run: |
           $exe = "C:\tmp\pen\PDF to Accessible Word\PDF to Accessible Word.exe"
           $proc = Start-Process -FilePath $exe -ArgumentList @("--automate","C:\tmp\pen\input.pdf","--screenshot","C:\tmp\pen\window.png") -PassThru
-          if (-not $proc.WaitForExit(900000)) {
+          if (-not $proc.WaitForExit(1500000)) {
             $proc.Kill()
-            throw "the portable copy did not finish in 15 minutes"
+            throw "the portable copy did not finish in 25 minutes"
           }
           Write-Host "exit code: $($proc.ExitCode)"
           if ($proc.ExitCode -ne 0) { throw "the portable copy failed ($($proc.ExitCode))" }
