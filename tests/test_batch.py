@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Tests for the fixes from the independent audit, without needing OCR.
+
+These are the cheap ones: they check the decisions, not the reading of a page,
+so they run in a second and do not download anything.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from pdf_to_accessible_docx.blocks import CAPTION_RE, MAX_CAPTION_CHARS, _mark_captions
+from pdf_to_accessible_docx.core import ConvertResult, _read_problem, _write_problem
+from pdf_to_accessible_docx.engine import _dir_size_mb
+from pdf_to_accessible_docx.util import unique_output_names
+
+
+def _tmp():
+    return Path(tempfile.mkdtemp())
+
+
+# --------------------------------------------------------------- output names
+def test_two_files_with_one_name_get_two_names():
+    folder = _tmp()
+    inputs = [Path("/a/report.pdf"), Path("/b/report.pdf")]
+    rows = unique_output_names(inputs, folder)
+    names = [out.name for _path, out, _changed in rows]
+    assert len(set(names)) == 2, names
+    assert all(name.endswith(".docx") for name in names)
+    # the folder they came from is used first, because the list shows it
+    assert names[0] == "report - a.docx", names
+    assert names[1] == "report - b.docx", names
+
+
+def test_an_existing_document_is_never_replaced():
+    folder = _tmp()
+    (folder / "report.docx").write_text("a document the user already had", encoding="utf-8")
+    rows = unique_output_names([Path("/x/report.pdf")], folder)
+    out = rows[0][1]
+    assert out.name == "report (2).docx", out.name
+    assert (folder / "report.docx").read_text(encoding="utf-8") == "a document the user already had"
+
+
+def test_a_plain_name_is_left_alone():
+    folder = _tmp()
+    rows = unique_output_names([Path("/x/notes.pdf")], folder)
+    assert rows[0][1].name == "notes.docx"
+    assert rows[0][2] is False
+
+
+# ------------------------------------------------------------------- captions
+def test_a_sentence_about_a_table_is_not_a_caption():
+    for sentence in ("Table 1 lists the results for every group.",
+                     "Figure 3 shows the same trend in Hindi.",
+                     "Table 2 is discussed in the next section."):
+        assert not CAPTION_RE.match(sentence), sentence
+
+
+def test_a_real_caption_label_is_a_caption():
+    for caption in ("Table 1: results", "Table 2 - enrolment", "Figure 3.",
+                    "तालिका 1: परिणाम", "Table 4"):
+        assert CAPTION_RE.match(caption), caption
+
+
+def test_a_long_paragraph_is_never_a_caption():
+    long_text = "Table 1: " + ("x " * MAX_CAPTION_CHARS)
+    assert len(long_text) > MAX_CAPTION_CHARS
+    elements = [("para", long_text), ("table", [[(True, "a")]])]
+    _mark_captions(elements)
+    assert elements[0][0] == "para"
+
+
+def test_the_caption_after_the_table_wins_over_a_sentence_before_it():
+    elements = [
+        ("para", "Table 1: something that follows the table"),
+        ("table", [[(True, "h")], [(False, "v")]]),
+    ]
+    _mark_captions(elements)
+    assert elements[0][0] == "caption"
+
+    elements = [
+        ("para", "Table 1: the table that follows"),
+        ("table", [[(True, "h")]]),
+        ("caption", "Table 1: the real caption"),
+    ]
+    _mark_captions(elements)
+    assert elements[0][0] == "para", "a table that has its own caption keeps it"
+    assert elements[2][0] == "caption"
+
+
+# --------------------------------------------------------------------- sizes
+def test_the_model_size_is_counted_once():
+    cache = _tmp()
+    blobs = cache / "blobs"
+    blobs.mkdir()
+    (blobs / "one").write_bytes(b"x" * 1_000_000)
+    snapshots = cache / "snapshots" / "abc"
+    snapshots.mkdir(parents=True)
+    (snapshots / "det.onnx").write_bytes(b"x" * 1_000_000)
+    # The library keeps the same bytes twice: blobs, and the snapshot's copy.
+    assert _dir_size_mb(cache) == 1.0, _dir_size_mb(cache)
+
+
+# ------------------------------------------------------------------ messages
+def test_every_error_sentence_says_what_to_do():
+    assert "password" in _read_problem(RuntimeError("PDF is password protected"), "a.pdf").lower()
+    assert "open it in a PDF reader" in _read_problem(RuntimeError("password"), "a.pdf")
+    damaged = _read_problem(RuntimeError("not a PDF, damaged header"), "b.pdf")
+    assert "damaged" in damaged and "PDF reader" in damaged
+    readonly = _write_problem(PermissionError(13, "Permission denied"), Path("/x/out.docx"))
+    assert "read-only" in readonly and "Ctrl+D" in readonly
+    in_the_way = _write_problem(FileExistsError(17, "File exists"), Path("/x/out.docx"))
+    assert "in the way" in in_the_way and "Ctrl+D" in in_the_way
+
+
+def test_the_result_says_how_many_headers_were_left_out():
+    result = ConvertResult(output_path=Path("/x/a.docx"), pages=1, title="t",
+                           report={"furniture_dropped": 3, "language": "hi-IN"})
+    assert "3 page header or footer blocks left out" in result.summary()
+    quiet = ConvertResult(output_path=Path("/x/a.docx"), pages=1, title="t",
+                          report={"furniture_dropped": 0, "language": "hi-IN"})
+    assert "left out" not in quiet.summary()
+
+
+# ------------------------------------------------------------------- document
+def test_a_table_without_header_cells_is_not_marked_as_a_header_row():
+    from docx import Document
+    from docx.oxml.ns import qn
+
+    from pdf_to_accessible_docx.docxwriter import build_docx
+
+    out = _tmp() / "t.docx"
+    rows = [[(False, "78"), (False, "91")], [(False, "12"), (False, "14")]]
+    build_docx([("table", rows)], out, "t", lang="en-US")
+    table = Document(str(out)).tables[0]
+    trpr = table.rows[0]._tr.find(qn("w:trPr"))
+    assert trpr is None or trpr.find(qn("w:tblHeader")) is None, "a data row was marked as a header"
+
+    out2 = _tmp() / "t2.docx"
+    build_docx([("table", [[(True, "Name"), (True, "Mark")], [(False, "Asha"), (False, "78")]])],
+               out2, "t", lang="en-US")
+    table2 = Document(str(out2)).tables[0]
+    trpr2 = table2.rows[0]._tr.find(qn("w:trPr"))
+    assert trpr2 is not None and trpr2.find(qn("w:tblHeader")) is not None
+
+
+def test_detect_tags_each_paragraph_in_its_own_language():
+    from docx import Document
+    from docx.oxml.ns import qn
+
+    from pdf_to_accessible_docx.docxwriter import build_docx
+
+    out = _tmp() / "lang.docx"
+    build_docx([("para", "This sentence is English."),
+                ("para", "यह वाक्य हिंदी में है।")], out, "t", lang="detect")
+    doc = Document(str(out))
+    tags = []
+    for paragraph in doc.paragraphs:
+        for run in paragraph.runs:
+            lang = run._r.find(qn("w:rPr"))
+            tag = None
+            if lang is not None:
+                el = lang.find(qn("w:lang"))
+                if el is not None:
+                    tag = el.get(qn("w:val"))
+            tags.append((run.text[:12], tag))
+    assert tags[0][1] == "en-US", tags
+    assert tags[1][1] == "hi-IN", tags
+    # "detect" is a choice, never a language written into the file
+    import zipfile
+    with zipfile.ZipFile(out) as zf:
+        xml = zf.read("word/document.xml").decode("utf-8")
+        styles = zf.read("word/styles.xml").decode("utf-8")
+    assert "detect" not in xml and "detect" not in styles, "the word detect was written as a language"
+
+
+def test_settings_are_written_atomically():
+    from pdf_to_accessible_docx import paths, settings
+
+    folder = _tmp()
+    original = paths.settings_path
+    try:
+        paths.settings_path = lambda: folder / "settings.json"
+        settings.save_settings({"output_dir": str(folder), "lang": "detect"})
+    finally:
+        paths.settings_path = original
+    written = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
+    assert written["lang"] == "detect"
+    assert not (folder / "settings.json.tmp").exists(), "the temporary file was left behind"
+
+
+if __name__ == "__main__":
+    failures = 0
+    for name, fn in sorted(globals().items()):
+        if not name.startswith("test_") or not callable(fn):
+            continue
+        try:
+            fn()
+        except AssertionError as exc:
+            failures += 1
+            print("FAIL %s: %s" % (name, exc))
+        else:
+            print("ok   %s" % name)
+    print("\n%d failure(s)" % failures)
+    sys.exit(1 if failures else 0)

@@ -26,10 +26,18 @@ SKIP_LABELS = {"Page-Header", "Page-Footer"}
 # "Table 1: ..." / "तालिका 2 ..." beside a table is that table's caption, even
 # when Indra labels it as ordinary text.  Word wants the caption on the table
 # itself for its accessibility checker.
+#
+# The number has to be followed by a colon, a full stop, a dash or the end of
+# the paragraph.  A sentence that happens to open with "Table 1 lists the ..."
+# is a cross-reference in the text, not the table's caption, and making it one
+# tells a screen reader that sentence is what the table is called.
 CAPTION_RE = re.compile(
-    r"^\s*(table|figure|chart|map|\u0924\u093e\u0932\u093f\u0915\u093e|"
+    r"^\s*(?:table|figure|chart|map|\u0924\u093e\u0932\u093f\u0915\u093e|"
     r"\u091a\u093f\u0924\u094d\u0930|\u0906\u0915\u0943\u0924\u093f)"
-    r"\s*[\d\u0966-\u096fIVXivx]+", re.I)
+    r"\s*[\d\u0966-\u096fIVXivx]+\s*(?:[:.\-\u2013\u2014]|$)", re.I)
+
+# A caption is a label, not a paragraph: past this length it is prose.
+MAX_CAPTION_CHARS = 200
 
 # A round bullet read by OCR comes back as one of these instead of a bullet.
 CONFUSED_BULLETS = set("DdeEoO\u00a9\u00ae*\u2022\u25cf\u25aa-\u2013\u2014vV")
@@ -103,6 +111,9 @@ class ElementSet:
     body_size: float | None = None
     heading_sizes: list = field(default_factory=list)
     title: str | None = None
+    # How many page headers and footers were dropped, so the result can say so
+    # instead of losing them silently.
+    furniture_dropped: int = 0
 
     @property
     def levels(self):
@@ -226,6 +237,7 @@ def build_elements(pages, pdf_path, *, dpi=200, keep_furniture=False, verbose=Fa
             label = block["label"]
             text = block["text"] or ""
             if label in SKIP_LABELS and not keep_furniture:
+                out.furniture_dropped += 1
                 continue
             raw_lines = [clean_inline(l) for l in text.split("\n") if l.strip()]
 
@@ -284,14 +296,25 @@ def build_elements(pages, pdf_path, *, dpi=200, keep_furniture=False, verbose=Fa
 
 
 def _mark_captions(elements):
-    """Turn "Table 3: ..." paragraphs beside a table into real captions."""
+    """Turn a real "Table 3: ..." label beside a table into a caption.
+
+    A caption that follows its table wins: a sentence that precedes a table is
+    more likely to be a cross-reference in the text, and if the table already
+    has a caption of its own, the sentence stays a sentence.
+    """
     for i, el in enumerate(elements):
-        if el[0] != "para" or not CAPTION_RE.match(el[1]):
+        if el[0] != "para" or len(el[1]) > MAX_CAPTION_CHARS or not CAPTION_RE.match(el[1]):
             continue
         before = elements[i - 1][0] if i else None
         after = elements[i + 1][0] if i + 1 < len(elements) else None
-        if "table" in (before, after):
+        if before == "table":
+            # It follows a table, which is where a caption belongs.
             elements[i] = ("caption", el[1])
+        elif after == "table":
+            # It precedes one: only a caption when that table has none of its own.
+            following = elements[i + 2][0] if i + 2 < len(elements) else None
+            if following != "caption":
+                elements[i] = ("caption", el[1])
 
 
 def elements_to_markdown(elements) -> str:

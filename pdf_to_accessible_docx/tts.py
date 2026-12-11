@@ -150,17 +150,33 @@ class SapiSpeaker(Speaker):
         self._voice.Speak("", 3)
 
     def save_wav(self, text: str, path) -> None:
-        stream = self._comtypes.CreateObject("SAPI.SpFileStream")
-        # 3 = SSFMCreateForWrite.  Do not pass a format: an explicit None or
-        # False here is rejected with a COM error, the stream uses its default.
-        stream.Open(str(path), 3)
-        previous = self._voice.AudioOutputStream
+        """Write the text to a WAV file.
+
+        This runs on a worker thread, and a COM object belongs to the thread
+        that made it: the voice created on the window thread cannot be used
+        here, and SAPI would fail with "CoInitialize has not been called" and
+        leave no file at all.  So the thread makes its own objects and releases
+        COM when it is done.
+        """
+        import comtypes
+        import comtypes.client
+
+        comtypes.CoInitialize()
         try:
-            self._voice.AudioOutputStream = stream
-            self._voice.Speak(text, 0)  # synchronous
+            voice = comtypes.client.CreateObject("SAPI.SpVoice")
+            stream = comtypes.client.CreateObject("SAPI.SpFileStream")
+            # 3 = SSFMCreateForWrite.  Do not pass a format: an explicit None or
+            # False here is rejected with a COM error, the stream uses its default.
+            stream.Open(str(path), 3)
+            previous = voice.AudioOutputStream
+            try:
+                voice.AudioOutputStream = stream
+                voice.Speak(text, 0)  # synchronous
+            finally:
+                voice.AudioOutputStream = previous
+                stream.Close()
         finally:
-            self._voice.AudioOutputStream = previous
-            stream.Close()
+            comtypes.CoUninitialize()
 
 
 class PhononSpeaker(Speaker):

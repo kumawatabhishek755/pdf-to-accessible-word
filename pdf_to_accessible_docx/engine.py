@@ -3,7 +3,7 @@
 Two jobs live here:
 
 * Model management.  The installer stays small because the models are not in
-  it; they are fetched on demand (about 85 MB without the math models) and
+  it; they are fetched on demand (about 89 MB without the math models) and
   cached, and the app asks the user before fetching anything.
 * A thin wrapper that streams pages, one at a time, so a 1 GB laptop can convert
   a long PDF without loading it all.  Indra is used with one worker and one
@@ -18,7 +18,8 @@ import time
 from pathlib import Path
 
 HF_REPO = "datalab-to/indra-ocr"
-MODEL_MB_APPROX = 85
+# Measured, not rounded: the 21 files this model set downloads add up to 89.1 MB.
+MODEL_MB_APPROX = 89
 MODEL_FILES = ("det.onnx", "rec.onnx", "meta.json")
 
 
@@ -56,11 +57,19 @@ def model_cache_dir() -> Path:
 
 
 def _dir_size_mb(path: Path) -> float:
+    """Megabytes really downloaded: the blobs, not the links that point at them.
+
+    A Hugging Face cache holds every file twice over, once in blobs and once as
+    a link in a snapshot folder, so walking the whole cache reported 178 MB for
+    an 89 MB download and the completion message contradicted the prompt.
+    """
+    blobs = path / "blobs"
+    root = blobs if blobs.is_dir() else path
     total = 0
-    for root, _dirs, files in os.walk(path):
+    for dirpath, _dirs, files in os.walk(root):
         for name in files:
             try:
-                total += os.path.getsize(os.path.join(root, name))
+                total += os.path.getsize(os.path.join(dirpath, name))
             except OSError:
                 pass
     return round(total / 1e6, 1)

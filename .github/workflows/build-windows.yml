@@ -569,31 +569,37 @@ jobs:
           # name, and nobody holding the file can tell which they have - which
           # is exactly what happened with 1.0.1.  A change to the app needs a new
           # version, not a new upload.
-          if gh release view v1.0.2 >/dev/null 2>&1; then
+          if gh release view v1.0.3 >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "v1.0.2 is already published; this run leaves it as it is."
+            echo "v1.0.3 is already published; this run leaves it as it is."
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "v1.0.2 has not been published yet; this run publishes it."
+            echo "v1.0.3 has not been published yet; this run publishes it."
           fi
 
       - uses: softprops/action-gh-release@v2
         if: steps.published.outputs.exists == 'false'
         with:
-          tag_name: v1.0.2
-          name: PDF to Accessible Word 1.0.2
+          tag_name: v1.0.3
+          name: PDF to Accessible Word 1.0.3
           body: |
-            1.0.2 fixes the first-run download of the OCR models, which failed in
-            1.0.1 in both the installed and the portable build: the download died
-            before it started, so no scanned PDF could be converted. If you have
-            1.0.1, replace it with this one.
+            1.0.3 fixes sixteen bugs that an independent audit found in 1.0.2 and
+            reproduced on the released code. The ones a user feels most: two PDFs
+            with the same name no longer write over each other's Word file, and no
+            Word file you already have is replaced; a password-protected or damaged
+            PDF now says so in one sentence instead of a traceback; cancelling really
+            stops the model download and really closes the progress window; each
+            paragraph is tagged with its own language, so English is not read by a
+            Hindi voice; a table with no header row no longer has one invented for
+            it; and the window can keep page headers and footers, telling you how
+            many it left out when it does not.
 
             Windows app that turns a PDF into a Word file a screen reader can
             read: real headings, real tables, real lists.
 
             **Two downloads, pick one**
 
-            * `PDF-to-Accessible-Word-Setup-1.0.2.exe` - the installer. Start
+            * `PDF-to-Accessible-Word-Setup-1.0.3.exe` - the installer. Start
               menu entry, and it keeps your settings in your own user folder.
             * `PDF-to-Accessible-Word-Portable-Windows.zip` - no installation.
               Unzip it anywhere and run the exe inside. Everything, including
@@ -608,7 +614,7 @@ jobs:
 
             Free and open source (MIT). Nothing leaves your computer: the PDF is
             read here, the Word file is written here, and the only internet use
-            is the one-time download of the OCR models (about 85 MB), which you
+            is the one-time download of the OCR models (about 89 MB), which you
             are asked about first. Source:
             https://github.com/saralhq/pdf-to-accessible-word
 

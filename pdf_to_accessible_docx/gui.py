@@ -28,9 +28,11 @@ from pathlib import Path
 import wx
 
 from . import paths, reader, tts
+from .settings import default_output_dir, load_settings, save_settings
 from .core import ConversionError, ConvertOptions, convert_pdf
 from .engine import (MODEL_MB_APPROX, ConversionCancelled, ModelError,
-                     download_models, models_present)
+                     download_models, hub_dir, models_present)
+from .util import unique_output_names
 
 APP_NAME = "PDF to Accessible Word"
 
@@ -58,27 +60,13 @@ def big(control, points=12, height=46):
     return control
 
 
-def load_settings():
-    """Settings from %APPDATA% (or ./data in a portable copy).
-
-    1.0.0 kept a single file in the home folder; that file is still read when
-    there is no newer one, so an upgrade does not lose the chosen output folder.
-    """
-    for path in (paths.settings_path(), paths.legacy_settings_path()):
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-    return {}
-
-
-def save_settings(data):
-    try:
-        target = paths.settings_path()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    except Exception:
-        pass
+def short_error(text, limit=200):
+    """The first sentence of a library message, without the dump after it."""
+    text = " ".join(str(text).split())
+    for marker in (" Details:", " Traceback", " Stacktrace"):
+        if marker in text:
+            text = text.split(marker)[0]
+    return text[:limit]
 
 
 def trace(message):
@@ -98,13 +86,6 @@ def trace(message):
         pass
 
 
-def default_output_dir():
-    documents = Path.home() / "Documents"
-    if documents.exists():
-        return documents / "PDF to Word"
-    return Path.home() / "PDF to Word"
-
-
 class ProgressDialog(wx.Dialog):
     """Progress the user can re-read: every step is an item in a list."""
 
@@ -121,11 +102,15 @@ class ProgressDialog(wx.Dialog):
         sizer.Add(heading, 0, wx.ALL | wx.EXPAND, 10)
 
         self.steps = wx.ListBox(panel, style=wx.LB_SINGLE | wx.LB_NEEDED_SB)
-        self.steps.SetName("Progress steps, newest at the bottom")
+        # A visible label, because wxMSW ignores SetName: without it a screen
+        # reader announces the list as the dialog's title and nothing else.
+        sizer.Add(FocusableLabel(panel, label="Progress steps, newest at the bottom"),
+                  0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
         sizer.Add(self.steps, 1, wx.LEFT | wx.RIGHT | wx.EXPAND, 10)
 
         self.gauge = wx.Gauge(panel, range=100)
-        self.gauge.SetName("Progress")
+        sizer.Add(FocusableLabel(panel, label="Progress bar, the same as the newest step"),
+                  0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
         sizer.Add(self.gauge, 0, wx.ALL | wx.EXPAND, 10)
 
         row = wx.BoxSizer(wx.HORIZONTAL)
@@ -250,7 +235,9 @@ class ListenDialog(wx.Dialog):
     def _speak_current(self):
         if self.index >= len(self.lines):
             self.playing = False
-            self.status.SetLabel("Finished reading. %d paragraphs." % len(self.lines))
+            self.index = 0
+            self.status.SetLabel("Finished reading, %d paragraphs. Press Play to "
+                                 "hear it again from the start." % len(self.lines))
             self.play_button.SetFocus()
             return
         line = self.lines[self.index]
@@ -269,14 +256,26 @@ class ListenDialog(wx.Dialog):
         self.index += 1
         self._speak_current()
 
+    def _stop_timer(self):
+        """Cancel the pending "next paragraph" timer, or it fires anyway."""
+        if self._timer is not None:
+            try:
+                self._timer.Cancel()
+            except Exception:
+                pass
+            self._timer = None
+
     def on_play(self, _event=None):
         if self.playing:
             return
+        if self.index >= len(self.lines):
+            self.index = 0
         self.playing = True
         self._speak_current()
 
     def on_stop(self, _event=None):
         self.playing = False
+        self._stop_timer()
         try:
             self.speaker.stop()
         except Exception:
@@ -306,6 +305,7 @@ class ListenDialog(wx.Dialog):
 
     def on_close(self, _event=None):
         self.playing = False
+        self._stop_timer()
         try:
             self.speaker.stop()
         except Exception:
@@ -348,6 +348,15 @@ class MainFrame(wx.Frame):
         self._screenshot = screenshot
         self._converted = []
         self.dpi = int(self.settings.get("dpi", 200) or 200)
+        # detect: tag each paragraph by its own script, so an English page is not
+        # read by a Hindi voice.  It is the default because the same user reads
+        # both, and a wrong tag is heard, not seen.
+        self.lang = self.settings.get("lang") or "detect"
+        self.keep_furniture = bool(self.settings.get("keep_furniture", False))
+        self._progress = None
+        self._downloading = False
+        self._stop_download = False
+        self._cancelled = False
 
         panel = wx.Panel(self)
         self.panel = panel
@@ -397,8 +406,14 @@ class MainFrame(wx.Frame):
         out_row.Add(self.change_button, 0)
         root.Add(out_row, 0, wx.ALL | wx.EXPAND, 12)
 
+        self.keep_furniture_box = wx.CheckBox(
+            panel, label="Keep page &headers and footers (subject, time allowed, "
+                         "roll number)")
+        self.keep_furniture_box.SetValue(self.keep_furniture)
+        root.Add(self.keep_furniture_box, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
+
         self.gauge = wx.Gauge(panel, range=100)
-        self.gauge.SetName("Progress")
+        root.Add(FocusableLabel(panel, label="Progress"), 0, wx.LEFT, 12)
         root.Add(self.gauge, 0, wx.LEFT | wx.RIGHT | wx.EXPAND, 12)
 
         self.status = FocusableLabel(panel, label="Ready. Add a PDF to begin.")
@@ -439,6 +454,18 @@ class MainFrame(wx.Frame):
         convert_menu.AppendSeparator()
         convert_menu.Append(ID_MODELS, "&Download OCR models...",
                             "Fetch the OCR models, about %d MB" % MODEL_MB_APPROX)
+        self.lang_menu = wx.Menu()
+        self.lang_items = {}
+        for value, label in (("detect", "&Detect each paragraph"),
+                             ("hi-IN", "&Hindi"), ("en-US", "&English")):
+            item = self.lang_menu.AppendRadioItem(wx.NewIdRef(), label)
+            self.lang_items[item.GetId()] = value
+            self.Bind(wx.EVT_MENU, self.on_change_language, item)
+            if value == self.lang:
+                item.Check(True)
+        convert_menu.AppendSubMenu(self.lang_menu, "Document &language",
+                                   "What language the Word file is tagged with")
+        convert_menu.AppendSeparator()
         convert_menu.Append(ID_OUTDIR, "Change output &folder...\tCtrl+D", "Where to save the .docx")
         convert_menu.Append(ID_OPENOUT, "Open output &folder\tCtrl+Shift+O", "Open the output folder")
         bar.Append(convert_menu, "&Convert")
@@ -484,6 +511,7 @@ class MainFrame(wx.Frame):
         self.change_button.Bind(wx.EVT_BUTTON, self.on_change_output)
         self.file_list.Bind(wx.EVT_LISTBOX_DCLICK, self.on_convert)
         self.file_list.Bind(wx.EVT_KEY_DOWN, self._on_list_key)
+        self.keep_furniture_box.Bind(wx.EVT_CHECKBOX, self.on_toggle_furniture)
         self.Bind(wx.EVT_CHAR_HOOK, self._on_char_hook)
         self.Bind(wx.EVT_CLOSE, self.on_close)
 
@@ -580,6 +608,26 @@ class MainFrame(wx.Frame):
         self.change_button.Enable(not self._busy)
 
     # --------------------------------------------------------------- output
+    def on_change_language(self, event=None):
+        value = self.lang_items.get(event.GetId()) if event is not None else self.lang
+        if not value:
+            return
+        self.lang = value
+        self.settings["lang"] = value
+        save_settings(self.settings)
+        self.say("The Word file will be tagged %s." % {
+            "detect": "by reading each paragraph: Hindi in Hindi, the rest in English",
+            "hi-IN": "as Hindi",
+            "en-US": "as English"}[value])
+
+    def on_toggle_furniture(self, _event=None):
+        self.keep_furniture = self.keep_furniture_box.IsChecked()
+        self.settings["keep_furniture"] = self.keep_furniture
+        save_settings(self.settings)
+        self.say("Page headers and footers will be %s." % (
+            "kept" if self.keep_furniture
+            else "left out, and the result will say how many were left out"))
+
     def on_change_output(self, _event=None):
         with wx.DirDialog(self, "Choose the output folder", defaultPath=str(self.output_dir),
                           style=wx.DD_DEFAULT_STYLE) as dialog:
@@ -642,6 +690,13 @@ class MainFrame(wx.Frame):
         if models_present():
             self.say("The OCR models are already here. Nothing to download.", focus_status=True)
             return
+        if self._downloading:
+            self.say("The models are already downloading. Wait for that window, or "
+                     "press Cancel in it.", focus_status=True)
+            return
+        self._downloading = True
+        self._stop_download = False
+        cancelled = {"yes": False}
         dialog = ProgressDialog(self, "Downloading the OCR models")
         self._download_error = None
 
@@ -649,24 +704,27 @@ class MainFrame(wx.Frame):
             try:
                 download_models(progress=lambda fraction, message: wx.CallAfter(
                     dialog.step, message, fraction),
-                    cancel=lambda: dialog.cancelled)
+                    cancel=lambda: dialog.cancelled or self._stop_download)
             except ConversionCancelled:
+                cancelled["yes"] = True
                 wx.CallAfter(dialog.step, "Download cancelled.")
-            except ModelError as exc:
-                self._download_error = str(exc)
-                wx.CallAfter(dialog.step, "Download failed.")
-            except Exception as exc:  # noqa: BLE001
-                self._download_error = str(exc)
+            except (ModelError, Exception) as exc:  # noqa: BLE001
+                self._download_error = short_error(exc)
                 wx.CallAfter(dialog.step, "Download failed.")
             finally:
+                self._downloading = False
                 wx.CallAfter(dialog.EndModal, wx.ID_OK)
 
         threading.Thread(target=work, daemon=True).start()
         dialog.ShowModal()
         dialog.Destroy()
         if self._download_error:
-            self.say("The OCR models could not be downloaded. %s" % self._download_error,
-                     focus_status=True)
+            self.say("The OCR models could not be downloaded. %s Check the internet "
+                     "connection, then try again from the Convert menu."
+                     % self._download_error, focus_status=True)
+        elif cancelled["yes"]:
+            self.say("The download was cancelled before it finished. Start it again "
+                     "from the Convert menu, Download OCR models.", focus_status=True)
         elif models_present():
             self.say("The OCR models are ready. Add a PDF, then press Convert.", focus_status=True)
         else:
@@ -674,20 +732,28 @@ class MainFrame(wx.Frame):
 
     def _download_quietly(self, then):
         """Download the models without a dialog, for an automated run."""
+        if self._downloading:
+            wx.CallAfter(self.say, "The models are already downloading.", False)
+            return
+        self._downloading = True
+        self._stop_download = False
 
         def work():
             try:
                 download_models(progress=lambda fraction, message: wx.CallAfter(
-                    self._quiet_progress, message, fraction))
+                    self._quiet_progress, message, fraction),
+                    cancel=lambda: self._stop_download)
             except Exception as exc:  # noqa: BLE001
                 # A test run that cannot fetch its models has failed, even if
                 # the window behaved: say so in the trace and in the exit code.
                 trace("automation: the model download failed: %r" % (exc,))
                 self.exit_code = 5
-                wx.CallAfter(self.say, "The OCR models could not be downloaded: %s" % exc,
-                             False)
+                wx.CallAfter(self.say, "The OCR models could not be downloaded: %s"
+                             % short_error(exc), False)
                 wx.CallAfter(self._capture_and_exit)
                 return
+            finally:
+                self._downloading = False
             wx.CallAfter(self.say, "The OCR models are ready.", speak=False)
             wx.CallAfter(then)
 
@@ -720,33 +786,54 @@ class MainFrame(wx.Frame):
             return
         try:
             self.output_dir.mkdir(parents=True, exist_ok=True)
-        except Exception as exc:  # noqa: BLE001
-            self.say("The output folder cannot be created: %s" % exc, focus_status=True)
+        except PermissionError:
+            self.say("The output folder cannot be written to: %s. Choose another "
+                     "folder with Change output folder, Ctrl+D." % self.output_dir,
+                     focus_status=True)
+            return
+        except (FileExistsError, NotADirectoryError):
+            self.say("%s is a file, not a folder, so the Word file cannot go there. "
+                     "Choose another folder with Ctrl+D." % self.output_dir,
+                     focus_status=True)
+            return
+        except OSError as exc:
+            self.say("The output folder cannot be used: %s. Choose another one with "
+                     "Change output folder, Ctrl+D." % (exc.strerror or exc),
+                     focus_status=True)
             return
 
+        # Two PDFs can share a name, and a previous run leaves its .docx behind:
+        # every input gets its own name and nothing already on disk is replaced.
+        targets = unique_output_names(self.files, self.output_dir)
+        renamed = [(path, out) for path, out, changed in targets if changed]
+        if renamed:
+            self.say("These files would have written the same Word file, so each gets "
+                     "its own name: %s" % "; ".join(
+                         "%s becomes %s" % (path.name, out.name) for path, out in renamed))
+
         self._busy = True
+        self._cancelled = False
         self._update_buttons()
         dialog = ProgressDialog(self, "Converting %d file%s" % (
-            len(self.files), "" if len(self.files) == 1 else "s"))
+            len(targets), "" if len(targets) == 1 else "s"))
         self._progress = dialog
-        files = list(self.files)
-        threading.Thread(target=self._convert_worker, args=(dialog, files), daemon=True).start()
+        threading.Thread(target=self._convert_worker, args=(dialog, targets), daemon=True).start()
         dialog.ShowModal()
         dialog.Destroy()
         self._progress = None
 
-    def _convert_worker(self, dialog, files):
+    def _convert_worker(self, dialog, targets):
         done, failed = [], []
-        options = ConvertOptions(lang=self.settings.get("lang", "hi-IN"),
-                                 dpi=self.dpi)
-        for index, path in enumerate(files, 1):
+        options = ConvertOptions(lang=self.lang, dpi=self.dpi,
+                                 keep_furniture=self.keep_furniture)
+        total = len(targets)
+        for index, (path, output, _renamed) in enumerate(targets, 1):
             if dialog.cancelled:
                 break
-            output = self.output_dir / (path.stem + ".docx")
-            wx.CallAfter(dialog.step, "File %d of %d: %s" % (index, len(files), path.name))
+            wx.CallAfter(dialog.step, "File %d of %d: %s" % (index, total, path.name))
 
             def progress(fraction, message, index=index):
-                overall = ((index - 1) + (fraction or 0.0)) / len(files)
+                overall = ((index - 1) + (fraction or 0.0)) / total
                 wx.CallAfter(dialog.step, message, overall)
 
             try:
@@ -767,9 +854,13 @@ class MainFrame(wx.Frame):
             self.last_output = done[-1].output_path
             self._converted = done
         self._update_buttons()
-        if dialog:
-            dialog.step("Finished")
-            dialog.EndModal(wx.ID_OK)
+        if dialog is not None:
+            # The user may have closed the window already, after cancelling.
+            try:
+                dialog.step("Finished")
+                dialog.EndModal(wx.ID_OK)
+            except Exception:
+                pass
 
         parts = []
         if done:
@@ -782,7 +873,12 @@ class MainFrame(wx.Frame):
                 len(failed), "" if len(failed) == 1 else "s",
                 "; ".join("%s: %s" % (name, error) for name, error in failed)))
         if not parts:
-            parts.append("Nothing was converted.")
+            if self._cancelled:
+                parts.append("Cancelled. Nothing was converted, and nothing was "
+                             "written to the output folder.")
+            else:
+                parts.append("Nothing was converted. The PDF held no readable text; "
+                             "check that it is the right file and try again.")
         self.say(" ".join(parts), focus_status=True)
         self.gauge.SetValue(100 if done and not failed else 0)
         trace("automation: converted %d, failed %d" % (len(done), len(failed)))
@@ -796,7 +892,24 @@ class MainFrame(wx.Frame):
     def on_cancel(self, _event=None):
         if self._progress is not None:
             self._progress.cancelled = True
-            self.say("Cancelling after the current page.")
+            self._cancelled = True
+            self.say("Stopping after the page being read. This window closes by "
+                     "itself in a few seconds even if the page is slow.")
+            # A slow page must never trap the user in a modal dialog.
+            wx.CallLater(5000, self._close_progress_if_stuck, self._progress)
+        elif self._downloading:
+            self._stop_download = True
+            self.say("Stopping the model download.")
+
+    def _close_progress_if_stuck(self, dialog):
+        """Close the progress window even if the worker has not finished yet."""
+        if dialog is None or dialog is not self._progress:
+            return
+        try:
+            dialog.step("Stopped. The page being read was finished in the background.")
+            dialog.EndModal(wx.ID_CANCEL)
+        except Exception:
+            pass
 
     # --------------------------------------------------------------- speech
     def on_toggle_speak(self, _event=None):
@@ -863,12 +976,15 @@ class MainFrame(wx.Frame):
             dialog.ShowModal()
 
     def on_about(self, _event=None):
-        where = ("This is the portable copy: it keeps its settings and the OCR "
-                 "models in a data folder beside the program, so the whole "
-                 "folder can be moved to another computer.\n\n%s\n\n"
-                 % paths.data_dir()) if paths.is_portable() else (
-                 "Settings and the OCR models are kept in your own user folder, "
-                 "here: %s\n\n" % paths.data_dir())
+        if paths.is_portable():
+            where = ("This is the portable copy: it keeps its settings and the OCR "
+                     "models in a data folder beside the program, so the whole "
+                     "folder can be moved to another computer.\n\nSettings: %s\n"
+                     "OCR models: %s\n\n" % (paths.data_dir(), hub_dir()))
+        else:
+            where = ("Your settings are kept in your own user folder, here: %s\n"
+                     "The OCR models are kept in the Hugging Face cache, here: %s\n\n"
+                     % (paths.data_dir(), hub_dir()))
         text = (
             "%s\n\n"
             "Turns a PDF into a Word file that a screen reader can read properly: "

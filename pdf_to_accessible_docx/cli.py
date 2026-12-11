@@ -24,7 +24,10 @@ def build_parser():
     ap.add_argument("--threads", type=int, default=1, help="OCR threads (default 1)")
     ap.add_argument("--keep-furniture", action="store_true", help="keep page headers and footers")
     ap.add_argument("--title", default=None, help="document title (default: first heading)")
-    ap.add_argument("--lang", default="hi-IN", help="document language (default hi-IN)")
+    ap.add_argument("--lang", default="hi-IN",
+                    choices=["hi-IN", "en-US", "detect"],
+                    help="document language: hi-IN (default), en-US, or detect, "
+                         "which tags each paragraph by its own script")
     ap.add_argument("--font", default="Nirmala UI", help="font name (default Nirmala UI)")
     ap.add_argument("--keep-md", default=None, help="also write the intermediate markdown here")
     ap.add_argument("--verify-json", default=None, help="write the verification report as JSON here")
@@ -56,6 +59,15 @@ def main(argv=None):
         result = convert_pdf(args.input, args.output, opts, progress=progress)
     except ConversionError as exc:
         print("Error: %s" % exc, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Stopped. Nothing was written.", file=sys.stderr)
+        return 130
+    except Exception as exc:  # noqa: BLE001
+        # Last resort: never hand a user a traceback.
+        print("Error: %s could not be converted. %s"
+              % (Path(args.input).name, " ".join(str(exc).split())[:200]),
+              file=sys.stderr)
         return 1
 
     report = dict(result.report)

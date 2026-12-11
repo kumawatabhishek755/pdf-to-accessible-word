@@ -3,7 +3,7 @@
 
 Run with `pytest tests` or directly with `python tests/test_core.py`.
 The OCR tests need the Indra models on disk; they download them on the first
-run (about 85 MB) unless INDRA_OCR_MODEL_DIR points at a folder.
+run (about 89 MB) unless INDRA_OCR_MODEL_DIR points at a folder.
 """
 from __future__ import annotations
 

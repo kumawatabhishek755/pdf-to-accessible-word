@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import re
 
 BULLET_CHARS = "\u2022\u25cf\u25aa\u25e6\u2023\u2219\u00b7\uf0b7\uf0a7\uf0d8\uf0fc\uf0a8\uf076"
@@ -50,3 +51,34 @@ def numbering_depth(text):
     if not m:
         return None
     return min(3, m.group(1).count(".") + 1)
+
+
+def unique_output_names(inputs, out_dir, suffix=".docx"):
+    """One output path per input, and never the name of a file already there.
+
+    Two PDFs both called report.pdf would otherwise write the same
+    report.docx, and the second would quietly replace the first.  The first
+    keeps its own name; the others take the folder name they came from (the
+    file list shows it), then a number, and anything that would land on a file
+    that already exists is numbered past it.  Returns [(input, output,
+    renamed)] so the caller can say what it did before converting.
+    """
+    from pathlib import Path
+
+    inputs = [Path(p) for p in inputs]
+    out_dir = Path(out_dir)
+    counts = collections.Counter(p.stem.lower() for p in inputs)
+    taken = set()
+    rows = []
+    for path in inputs:
+        base = path.stem
+        if counts[path.stem.lower()] > 1 and path.parent.name:
+            base = "%s - %s" % (path.stem, path.parent.name)
+        candidate = base + suffix
+        number = 2
+        while candidate.lower() in taken or (out_dir / candidate).exists():
+            candidate = "%s (%d)%s" % (base, number, suffix)
+            number += 1
+        taken.add(candidate.lower())
+        rows.append((path, out_dir / candidate, candidate != path.stem + suffix))
+    return rows

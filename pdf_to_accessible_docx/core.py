@@ -11,7 +11,7 @@ from pathlib import Path
 from .blocks import build_elements, elements_to_markdown
 from .docxwriter import build_docx
 from .normalize import normalize_elements, normalize_text
-from .textlayer import page_count
+from .textlayer import open_problem, page_count
 
 
 class ConversionError(RuntimeError):
@@ -45,12 +45,18 @@ class ConvertResult:
     def summary(self) -> str:
         r = self.report
         heads = ", ".join("Heading %d: %d" % (k, v) for k, v in sorted(r.get("headings", {}).items()))
-        return ("%d page%s. %s. %d list item%s. %d table%s. Language %s."
+        text = ("%d page%s. %s. %d list item%s. %d table%s. Language %s."
                 % (self.pages, "" if self.pages == 1 else "s",
                    heads or "No headings found",
                    r.get("list_paragraphs", 0), "" if r.get("list_paragraphs") == 1 else "s",
                    r.get("tables", 0), "" if r.get("tables") == 1 else "s",
                    r.get("language") or "unset"))
+        dropped = r.get("furniture_dropped") or 0
+        if dropped:
+            text += (" %d page header or footer block%s left out; turn on Keep page "
+                     "headers and footers to keep them."
+                     % (dropped, "" if dropped == 1 else "s"))
+        return text
 
 
 def convert_pdf(pdf_path, out_path, options=None, progress=None, cancel=None,
@@ -71,6 +77,10 @@ def convert_pdf(pdf_path, out_path, options=None, progress=None, cancel=None,
     if not pdf_path.exists():
         raise ConversionError("The file %s does not exist." % pdf_path.name)
 
+    problem = open_problem(pdf_path)
+    if problem:
+        raise ConversionError(problem)
+
     total = page_count(pdf_path) or None
     if engine is None:
         engine = IndraEngine(threads=opts.threads, mode=opts.mode, dpi=opts.dpi,
@@ -78,13 +88,20 @@ def convert_pdf(pdf_path, out_path, options=None, progress=None, cancel=None,
 
     say(0.01 if total else None, "Reading %s" % pdf_path.name)
     pages = []
-    for index, page in engine.iter_pages(pdf_path, max_pages=opts.max_pages):
-        if cancel and cancel():
-            raise ConversionCancelled("The conversion was cancelled.")
-        pages.append(page)
-        done = index + 1
-        fraction = (done / float(total)) * 0.85 if total else None
-        say(fraction, "Read page %d of %s" % (done, total or "?"))
+    try:
+        for index, page in engine.iter_pages(pdf_path, max_pages=opts.max_pages):
+            if cancel and cancel():
+                raise ConversionCancelled("The conversion was cancelled.")
+            pages.append(page)
+            done = index + 1
+            fraction = (done / float(total)) * 0.85 if total else None
+            say(fraction, "Read page %d of %s" % (done, total or "?"))
+    except (ConversionCancelled, ConversionError):
+        raise
+    except Exception as exc:  # noqa: BLE001
+        # The reader raises its own error types; a traceback is not something a
+        # user can act on, and the CLI and the window should say the same thing.
+        raise ConversionError(_read_problem(exc, pdf_path.name)) from exc
 
     if not pages:
         raise ConversionError("Nothing could be read from %s." % pdf_path.name)
@@ -105,7 +122,10 @@ def convert_pdf(pdf_path, out_path, options=None, progress=None, cancel=None,
              or (elements.headings_seen[0][1] if elements.headings_seen else pdf_path.stem))
     if opts.normalize:
         title = normalize_text(title)[0]
-    build_docx(elements.elements, out_path, title, opts.lang, opts.font)
+    try:
+        build_docx(elements.elements, out_path, title, opts.lang, opts.font)
+    except OSError as exc:
+        raise ConversionError(_write_problem(exc, out_path)) from exc
 
     if opts.keep_md:
         Path(opts.keep_md).write_text(elements_to_markdown(elements.elements), encoding="utf-8")
@@ -114,11 +134,43 @@ def convert_pdf(pdf_path, out_path, options=None, progress=None, cancel=None,
     report = verify_docx(out_path)
     report["body_size"] = elements.body_size
     report["heading_sizes"] = elements.heading_sizes
+    report["furniture_dropped"] = elements.furniture_dropped
     report["normalization"] = normalization
     say(1.0, "Finished")
     return ConvertResult(output_path=out_path, pages=len(pages), title=title,
                          report=report, seconds=round(time.time() - started, 1),
                          normalization=normalization)
+
+
+def _read_problem(exc, name):
+    """One sentence for a PDF the reader could not get through."""
+    text = " ".join(str(exc).split())
+    low = text.lower()
+    if "password" in low:
+        return ("%s is locked with a password. This app cannot open a "
+                "password-protected PDF yet: open it in a PDF reader, save a copy "
+                "without the password, and convert that one." % name)
+    if any(word in low for word in ("not a pdf", "damaged", "corrupt", "cannot open",
+                                    "unsupported", "invalid")):
+        return ("%s could not be read as a PDF. It may be damaged or only partly "
+                "downloaded: open it once in a PDF reader to check it, then try "
+                "again." % name)
+    return "%s could not be read. The reader said: %s" % (name, text[:200] or "no reason given")
+
+
+def _write_problem(exc, out_path):
+    """One sentence for a Word file that could not be written."""
+    if isinstance(exc, PermissionError):
+        return ("The Word file could not be written into %s: that folder is "
+                "read-only or not yours to write, or the file is open in Word. "
+                "Choose another folder with Change output folder (Ctrl+D), or "
+                "close the file and try again." % Path(out_path).parent)
+    if isinstance(exc, (FileExistsError, IsADirectoryError, NotADirectoryError)):
+        return ("The Word file could not be written: something called %s is in the "
+                "way. Choose another output folder with Change output folder "
+                "(Ctrl+D)." % Path(out_path).name)
+    return ("The Word file could not be written to %s: %s"
+            % (out_path, " ".join(str(exc).split())[:200]))
 
 
 def verify_docx(path) -> dict:

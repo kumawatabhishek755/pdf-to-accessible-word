@@ -31,6 +31,40 @@ def page_count(pdf_path) -> int:
         return 0
 
 
+def open_problem(pdf_path):
+    """A sentence for a PDF this app cannot open, or None when it can.
+
+    A password-protected PDF used to reach the user as "pass password=, or
+    --password", which is an instruction they cannot follow from the window.
+    """
+    name = Path(pdf_path).name
+    try:
+        import pypdfium2 as pdfium
+    except Exception:
+        return None
+    try:
+        doc = pdfium.PdfDocument(str(pdf_path))
+    except Exception as exc:
+        text = " ".join(str(exc).split())
+        if "password" in text.lower():
+            return ("%s is locked with a password. This app cannot open a "
+                    "password-protected PDF yet: open it in a PDF reader, save a "
+                    "copy without the password, and convert that one." % name)
+        return ("%s could not be opened as a PDF. If it was just downloaded it may "
+                "be incomplete: open it once in a PDF reader to check it, then try "
+                "again. (%s)" % (name, text[:160] or "no reason given"))
+    try:
+        pages = len(doc)
+    except Exception:
+        pages = 0
+    finally:
+        doc.close()
+    if pages == 0:
+        return ("%s has no pages. It may be a damaged file: open it once in a PDF "
+                "reader to check it." % name)
+    return None
+
+
 def pdf_page_lines(pdf_path, page_index):
     """Return (lines, page_height_pt) for one page's text layer.
 

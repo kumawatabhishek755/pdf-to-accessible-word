@@ -97,6 +97,42 @@ def _mark_header_row(table):
     trpr.append(trpr.makeelement(qn("w:tblHeader"), {qn("w:val"): "true"}))
 
 
+DEVA = re.compile(r"[\u0900-\u097F]")
+
+
+def _lang_for(text, fallback):
+    """The language to tag this run with, when the user asked for detection."""
+    if fallback != "detect":
+        return fallback
+    return "hi-IN" if DEVA.search(text or "") else "en-US"
+
+
+def _tag_each_run(doc, fallback):
+    """Give every run the language of the text in it, and the file a dominant one.
+
+    A screen reader switches voice on the language of the run: an English
+    sentence tagged hi-IN is read by a Hindi voice, which for a blind reader is
+    not a cosmetic problem but the difference between understandable and not.
+    """
+    counts = {}
+    runs = []
+    for paragraph in doc.paragraphs:
+        runs.extend(paragraph.runs)
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                for paragraph in cell.paragraphs:
+                    runs.extend(paragraph.runs)
+    for run in runs:
+        language = _lang_for(run.text, fallback)
+        counts[language] = counts.get(language, 0) + len(run.text or "")
+        _set_language(run._r.get_or_add_rPr(), language)
+    dominant = max(counts, key=counts.get) if counts else "hi-IN"
+    _set_document_language(doc, dominant)
+    doc.core_properties.language = dominant
+    return dominant
+
+
 def _set_table_caption(table, caption):
     """w:tblCaption / w:tblDescription: what Word's accessibility checker wants."""
     if not caption:
@@ -124,12 +160,15 @@ def _set_document_language(doc, lang):
 
 def build_docx(elements, out_path, title, lang="hi-IN", font="Nirmala UI"):
     doc = Document()
+    # "detect" is a choice, not a language: the styles get a real tag, and every
+    # run is then tagged with the language of its own text.
+    style_lang = lang if lang != "detect" else "hi-IN"
 
     normal = doc.styles["Normal"]
     normal.font.name = font
     normal.font.size = Pt(BODY_SIZE)
     _set_run_fonts(normal.element.get_or_add_rPr(), font, BODY_SIZE)
-    _set_language(normal.element.get_or_add_rPr(), lang)
+    _set_language(normal.element.get_or_add_rPr(), style_lang)
 
     for level, size in HEADING_SIZES.items():
         st = doc.styles["Heading %d" % level]
@@ -139,7 +178,7 @@ def build_docx(elements, out_path, title, lang="hi-IN", font="Nirmala UI"):
         st.font.color.rgb = None
         rpr = st.element.get_or_add_rPr()
         _set_run_fonts(rpr, font, size, bold=True)
-        _set_language(rpr, lang)
+        _set_language(rpr, style_lang)
         st.paragraph_format.space_before = Pt(12 if level == 1 else 10)
         st.paragraph_format.space_after = Pt(6)
         st.paragraph_format.keep_with_next = True
@@ -148,13 +187,13 @@ def build_docx(elements, out_path, title, lang="hi-IN", font="Nirmala UI"):
         try:
             st = doc.styles[name]
             _set_run_fonts(st.element.get_or_add_rPr(), font, BODY_SIZE)
-            _set_language(st.element.get_or_add_rPr(), lang)
+            _set_language(st.element.get_or_add_rPr(), style_lang)
         except KeyError:
             pass
 
-    _set_document_language(doc, lang)
+    _set_document_language(doc, lang if lang != "detect" else "hi-IN")
     doc.core_properties.title = title
-    doc.core_properties.language = lang
+    doc.core_properties.language = lang if lang != "detect" else "hi-IN"
     doc.core_properties.comments = ""
 
     pending_caption = None
@@ -203,7 +242,11 @@ def build_docx(elements, out_path, title, lang="hi-IN", font="Nirmala UI"):
                     if i == 0 and row and row[j][0]:
                         run.bold = True
                     _set_run_fonts(run._r.get_or_add_rPr(), font, TABLE_SIZE)
-            _mark_header_row(table)
+            # A header row only when Indra really called those cells th.  Marking
+            # a data row as a header makes Word repeat it on every page and tells
+            # a screen reader those numbers are the column names.
+            if rows and all(cell[0] for cell in rows[0]):
+                _mark_header_row(table)
             caption = pending_caption
             if not caption and position + 1 < len(elements) and elements[position + 1][0] == "caption":
                 caption = elements[position + 1][1]
@@ -213,5 +256,7 @@ def build_docx(elements, out_path, title, lang="hi-IN", font="Nirmala UI"):
 
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if lang == "detect":
+        _tag_each_run(doc, lang)
     doc.save(str(out_path))
     return out_path
