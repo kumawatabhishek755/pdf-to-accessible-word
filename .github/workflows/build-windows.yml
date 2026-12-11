@@ -696,6 +696,27 @@ jobs:
             dist/*.zip
             dist/requirements-freeze.txt
 
+      - name: Keep one release, and only once this one is published
+        if: steps.published.outputs.exists == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # The old release is removed here, after the new one is uploaded, and
+        # nowhere else.  A separate cleanup job deleted the previous release
+        # while the next build was still running, which left the project with
+        # nothing downloadable at all for ten minutes.
+        run: |
+          set -e
+          repo="$GITHUB_REPOSITORY"
+          older=$(gh release list --repo "$repo" --limit 20 \
+                    --json tagName --jq '.[].tagName' | grep -v '^v1.0.9$' || true)
+          for tag in $older; do
+            echo "removing $tag, superseded by v1.0.9"
+            gh release delete "$tag" --repo "$repo" --yes --cleanup-tag
+          done
+          echo "releases now:"
+          gh release list --repo "$repo"
+
   desktop-and-speech:
     name: real desktop window and Windows speech
     needs: build-installer
