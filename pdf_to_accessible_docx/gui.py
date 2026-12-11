@@ -32,7 +32,7 @@ from .settings import default_output_dir, load_settings, save_settings
 from .core import ConversionError, ConvertOptions, convert_pdf
 from .engine import (MODEL_MB_APPROX, ConversionCancelled, ModelError,
                      download_models, hub_dir, models_present)
-from .util import unique_output_names
+from .util import short_error, unique_output_names
 
 APP_NAME = "PDF to Accessible Word"
 
@@ -58,15 +58,6 @@ def big(control, points=12, height=46):
     control.SetFont(font)
     control.SetMinSize((-1, height))
     return control
-
-
-def short_error(text, limit=200):
-    """The first sentence of a library message, without the dump after it."""
-    text = " ".join(str(text).split())
-    for marker in (" Details:", " Traceback", " Stacktrace"):
-        if marker in text:
-            text = text.split(marker)[0]
-    return text[:limit]
 
 
 def trace(message):
@@ -176,7 +167,7 @@ class ListenDialog(wx.Dialog):
         self.save_button.SetName("Save audio")
         self.phonon_button = big(wx.Button(panel, label="&Phonon model folder...\tCtrl+Shift+P"))
         self.phonon_button.SetName("Choose a local Phonon model folder")
-        self.close_button = big(wx.Button(panel, id=wx.ID_CLOSE, label="&Close\tEscape"))
+        self.close_button = big(wx.Button(panel, id=wx.ID_CANCEL, label="&Close\tEscape"))
         self.close_button.SetName("Close")
         for button in (self.play_button, self.stop_button, self.save_button,
                        self.phonon_button, self.close_button):
@@ -190,8 +181,17 @@ class ListenDialog(wx.Dialog):
         self.Bind(wx.EVT_BUTTON, self.on_choose_phonon, self.phonon_button)
         self.Bind(wx.EVT_BUTTON, lambda e: self.Close(), self.close_button)
         self.Bind(wx.EVT_CLOSE, self.on_close)
+        # The label promises Escape, so Escape has to work: wx only maps it to a
+        # wxID_CANCEL button by itself, and a promise in a label is not a key.
+        self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
         self.play_button.SetFocus()
         self._describe_engine()
+
+    def _on_key(self, event):
+        if event.GetKeyCode() == wx.WXK_ESCAPE:
+            self.Close()
+        else:
+            event.Skip()
 
     def _describe_engine(self):
         if not self.speaker.available:
@@ -297,7 +297,7 @@ class ListenDialog(wx.Dialog):
             try:
                 self.speaker.save_wav(text, target)
             except Exception as exc:  # noqa: BLE001
-                wx.CallAfter(self.status.SetLabel, "Could not write the audio: %s" % exc)
+                wx.CallAfter(self.status.SetLabel, speech_error(exc))
             else:
                 wx.CallAfter(self.status.SetLabel, "Saved the audio to %s" % target)
 
@@ -550,6 +550,10 @@ class MainFrame(wx.Frame):
     # ----------------------------------------------------------- announcing
     def say(self, message, speak=True, focus_status=False):
         self.status.SetLabel(message)
+        # Long messages are exactly the error sentences, so the label has to wrap
+        # or a partially sighted user sees the first few words and nothing else.
+        self.status.Wrap(max(400, self.GetClientSize().width - 80))
+        self.panel.Layout()
         self.log.AppendText(message + "\n")
         if focus_status:
             wx.CallAfter(self.status.SetFocus)
@@ -762,6 +766,7 @@ class MainFrame(wx.Frame):
     def _quiet_progress(self, message, fraction):
         if message:
             self.status.SetLabel(message)
+            self.status.Wrap(max(400, self.GetClientSize().width - 80))
             self.log.AppendText(message + "\n")
         if fraction is not None:
             self.gauge.SetValue(max(0, min(100, int(round(fraction * 100)))))
@@ -950,7 +955,7 @@ class MainFrame(wx.Frame):
             try:
                 self.speaker.save_wav(text, target)
             except Exception as exc:  # noqa: BLE001
-                wx.CallAfter(self.say, "Could not write the audio: %s" % exc, True, True)
+                wx.CallAfter(self.say, speech_error(exc), True, True)
             else:
                 wx.CallAfter(self.say, "Saved the audio to %s" % target, True, True)
 

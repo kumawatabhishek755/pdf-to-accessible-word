@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 from pdf_to_accessible_docx.blocks import CAPTION_RE, MAX_CAPTION_CHARS, _mark_captions
 from pdf_to_accessible_docx.core import ConvertResult, _read_problem, _write_problem
 from pdf_to_accessible_docx.engine import _dir_size_mb
+from pdf_to_accessible_docx.tts import speech_error
 from pdf_to_accessible_docx.util import unique_output_names
 
 
@@ -116,6 +117,14 @@ def test_every_error_sentence_says_what_to_do():
     assert "read-only" in readonly and "Ctrl+D" in readonly
     in_the_way = _write_problem(FileExistsError(17, "File exists"), Path("/x/out.docx"))
     assert "in the way" in in_the_way and "Ctrl+D" in in_the_way
+
+
+def test_a_speech_failure_is_a_sentence_not_a_com_tuple():
+    said = speech_error((-2147200966, None, (None, None, None, 0, None)))
+    assert "audio device" in said and "headphones" in said, said
+    assert "None" not in said and "2147200966" not in said, said
+    other = speech_error(RuntimeError("disk full"))
+    assert "disk full" in other and "try again" in other, other
 
 
 def test_the_result_says_how_many_headers_were_left_out():

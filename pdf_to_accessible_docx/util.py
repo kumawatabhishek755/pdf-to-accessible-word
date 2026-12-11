@@ -82,3 +82,12 @@ def unique_output_names(inputs, out_dir, suffix=".docx"):
         taken.add(candidate.lower())
         rows.append((path, out_dir / candidate, candidate != path.stem + suffix))
     return rows
+
+
+def short_error(text, limit=200):
+    """The first sentence of a library message, without the dump after it."""
+    text = " ".join(str(text).split())
+    for marker in (" Details:", " Traceback", " Stacktrace"):
+        if marker in text:
+            text = text.split(marker)[0]
+    return text[:limit]

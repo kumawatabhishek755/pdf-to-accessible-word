@@ -19,6 +19,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from .util import short_error
+
 
 NO_HINDI_VOICE_TEXT = (
     "Windows has no Hindi voice installed, so this would read Hindi text in an "
@@ -37,6 +39,22 @@ NO_HINDI_VOICE_TEXT = (
     "\u0939\u093f\u0928\u094d\u0926\u0940 \u092e\u0949\u0921\u0932 "
     "\u0926\u093f\u0916\u093e\u090f\u0902\u0964"
 )
+
+
+# SAPI's "audio device not found".  A blind user was read the raw tuple instead.
+SPEECH_NO_AUDIO = 0x8004503A
+
+
+def speech_error(exc):
+    """A sentence for a speech failure, never a COM tuple."""
+    code = exc[0] if isinstance(exc, tuple) and exc else getattr(exc, "hresult", None)
+    if isinstance(code, int) and (code & 0xFFFFFFFF) == SPEECH_NO_AUDIO:
+        return ("Windows speech has no audio device to write to. Plug in headphones "
+                "or a speaker, or make one the default playback device, then try "
+                "again. The Word file itself is fine.")
+    return ("Windows speech could not write the file. %s Check that the folder can "
+            "be written to and that an audio device is available, then try again."
+            % short_error(exc))
 
 
 class Speaker:
