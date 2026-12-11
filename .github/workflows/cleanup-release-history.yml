@@ -1,0 +1,77 @@
+name: clean up the release history
+
+# One-off.  Eight releases in one day, most of them fixing the one before, is
+# not what the project's page should show a stranger.  v1.0.7 is the only
+# release that stays: the older ones are superseded and several are known
+# broken.  The branches that only carried throwaway evidence go with them.
+# The audit workflow and the build workflow stay exactly as they are.
+#
+# This file deletes itself at the end, so it does not become part of the
+# history it is tidying.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Delete the superseded releases and their tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          repo="$GITHUB_REPOSITORY"
+          for v in v1.0.0 v1.0.1 v1.0.2 v1.0.3 v1.0.4 v1.0.5 v1.0.6; do
+            if gh release view "$v" --repo "$repo" >/dev/null 2>&1; then
+              gh release delete "$v" --repo "$repo" --yes --cleanup-tag
+              echo "deleted the $v release and its tag"
+            else
+              echo "no $v release to delete"
+            fi
+          done
+
+      - name: Delete the throwaway evidence branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          repo="$GITHUB_REPOSITORY"
+          for b in ci-bug-audit ci-models-evidence ci-portable-evidence ci-uia-evidence audit/1.0.2; do
+            enc=$(python3 -c "import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=''))" "$b")
+            if gh api "repos/$repo/git/ref/heads/$enc" >/dev/null 2>&1; then
+              gh api --method DELETE "repos/$repo/git/refs/heads/$enc"
+              echo "deleted the $b branch"
+            else
+              echo "no $b branch to delete"
+            fi
+          done
+
+      - name: Report what is left
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          repo="$GITHUB_REPOSITORY"
+          echo "releases:"
+          gh release list --repo "$repo"
+          echo "tags:"
+          gh api "repos/$repo/tags" --jq '.[].name'
+          echo "branches:"
+          gh api "repos/$repo/branches" --jq '.[].name'
+          echo "the only release that must be here:"
+          gh release view v1.0.7 --repo "$repo" --json tagName,assets --jq '"\(.tagName): " + ([.assets[] | "\(.name) \(.size)"] | join(", "))'
+
+      - name: This file has done its job
+        run: |
+          set -e
+          git config user.name "Abhishek Kumawat"
+          git config user.email "kumawatabhishek755@gmail.com"
+          git rm -q .github/workflows/cleanup-release-history.yml
+          git commit -m "Remove the one-off cleanup job now that it has run"
+          git push
