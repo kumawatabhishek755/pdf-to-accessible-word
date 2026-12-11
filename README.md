@@ -30,11 +30,11 @@ account, no cloud, nothing uploaded.
 
 1. इंस्टॉलर (सामान्य तरीका)। स्टार्ट मेन्यू में ऐप जुड़ जाता है:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.1/PDF-to-Accessible-Word-Setup-1.0.1.exe
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.2/PDF-to-Accessible-Word-Setup-1.0.2.exe
 
 2. पोर्टेबल ज़िप (इंस्टॉल किए बिना)। ज़िप खोलिए और अंदर की exe चलाइए:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.1/PDF-to-Accessible-Word-Portable-Windows.zip
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.2/PDF-to-Accessible-Word-Portable-Windows.zip
 
 सारे रिलीज़: https://github.com/saralhq/pdf-to-accessible-word/releases
 
@@ -118,8 +118,12 @@ GitHub's `windows-latest` runners, and then uses them:
   the cleanup pass must not damage;
 * the packaged exe passes its self test;
 * the extracted portable zip runs with no installation, downloads its models
-  into its own `data` folder and converts a PDF there, so the pen-drive copy is
-  proven, not assumed;
+  into its own `data` folder and converts a scanned page there, so the pen-drive
+  copy is proven, not assumed;
+* the packaged app is started with no console attached and an empty model cache,
+  exactly as a shortcut starts it, and has to fetch the OCR models itself and
+  convert a scanned page with them - a windowed build has nowhere to print, and
+  1.0.1 shipped with that download broken;
 * the window is driven on a real Windows desktop through UI Automation, the same
   accessibility tree a screen reader reads, and 37 checks have to pass before
   anything is published: every button is named with its own shortcut
@@ -148,11 +152,11 @@ Two downloads. Pick one.
 
 **The installer**, which adds a Start menu entry:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.1/PDF-to-Accessible-Word-Setup-1.0.1.exe
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.2/PDF-to-Accessible-Word-Setup-1.0.2.exe
 
 **The portable zip**, which needs no installation:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.1/PDF-to-Accessible-Word-Portable-Windows.zip
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.2/PDF-to-Accessible-Word-Portable-Windows.zip
 
 All releases: https://github.com/saralhq/pdf-to-accessible-word/releases
 

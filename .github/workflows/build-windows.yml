@@ -421,9 +421,117 @@ jobs:
             C:\tmp\pen\window.png
             C:\Users\runneradmin\Documents\PDF to Word\*.docx
 
+  models-download-guard:
+    name: the packaged app fetches its own OCR models, with no console
+    needs: build-installer
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    env:
+      PYTHONUTF8: "1"
+      PDF2AW_TRACE: "C:/tmp/guard/app-trace.txt"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-folder-windows
+          path: app
+
+      - name: An empty model cache, so only the app can fill it
+        shell: pwsh
+        run: |
+          # 1.0.1 shipped with this broken: a windowed build has no console, so
+          # Python's stdout and stderr are None, and the model downloader died
+          # writing a progress bar to them.  Nothing in this job may fetch the
+          # models on the app's behalf - an empty cache and the packaged exe are
+          # the whole test - and the exe is started exactly as a user's shortcut
+          # starts it, with no console attached.
+          New-Item -ItemType Directory -Force -Path C:\tmp\guard | Out-Null
+          $exe = Get-ChildItem app -Recurse -Filter "PDF to Accessible Word.exe" -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if (-not $exe) { throw "the exe did not arrive" }
+          Write-Host "exe: $($exe.FullName)"
+          Copy-Item tests\fixtures\hindi_scan.pdf C:\tmp\guard\input.pdf -Force
+          $cache = "C:\tmp\guard\hf"
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          $env:HF_HOME = $cache
+          $trace = "C:\tmp\guard\convert-trace.txt"
+          "started: $((Get-Date).ToString('o')), empty cache at $cache" | Out-File $trace -Encoding UTF8
+          $proc = Start-Process -FilePath $exe.FullName `
+            -ArgumentList @("--automate","C:\tmp\guard\input.pdf","--screenshot","C:\tmp\guard\window.png") `
+            -PassThru
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $lastMb = -1
+          $lastChangeAt = 0
+          while (-not $proc.HasExited) {
+            Start-Sleep -Seconds 10
+            $mb = 0
+            $files = @(Get-ChildItem $cache -Recurse -File -ErrorAction SilentlyContinue)
+            if ($files.Count) { $mb = [math]::Round((($files | Measure-Object Length -Sum).Sum / 1MB), 1) }
+            "{0,4}s  models in the cache: {1} MB" -f [math]::Round($clock.Elapsed.TotalSeconds), $mb |
+              Tee-Object -FilePath $trace -Append
+            if ($mb -ne $lastMb) { $lastMb = $mb; $lastChangeAt = $clock.Elapsed.TotalSeconds }
+            elseif (($clock.Elapsed.TotalSeconds - $lastChangeAt) -ge 300) {
+              $proc.Kill()
+              throw "nothing changed for five minutes, so the download is stuck; the trace is on the ci-models-evidence branch"
+            }
+            if ($clock.Elapsed.TotalSeconds -ge 900) {
+              $proc.Kill()
+              throw "the app did not finish in 15 minutes; the trace is on the ci-models-evidence branch"
+            }
+          }
+          "exit code: $($proc.ExitCode)" | Tee-Object -FilePath $trace -Append
+          Get-Content C:\tmp\guard\app-trace.txt -Encoding UTF8 -ErrorAction SilentlyContinue
+          if ($proc.ExitCode -ne 0) {
+            throw "the packaged app failed ($($proc.ExitCode)); its trace is on the ci-models-evidence branch"
+          }
+
+      - name: The models and the document are really there
+        shell: pwsh
+        run: |
+          $hub = "C:\tmp\guard\hf\hub\models--datalab-to--indra-ocr"
+          $weights = @(Get-ChildItem $hub -Recurse -File -Include det.onnx, rec.onnx -ErrorAction SilentlyContinue)
+          $mb = if ($weights.Count) { [math]::Round((($weights | Measure-Object Length -Sum).Sum / 1MB), 1) } else { 0 }
+          if ($weights.Count -lt 2 -or $mb -lt 50) {
+            throw "the app did not fetch its own models: $($weights.Count) weight files, $mb MB"
+          }
+          Write-Host "the app fetched its own models: $($weights.Count) weight files, $mb MB"
+          $out = "C:\Users\runneradmin\Documents\PDF to Word"
+          $docx = @(Get-ChildItem $out -Filter *.docx -Recurse -ErrorAction SilentlyContinue)
+          if (-not $docx) { throw "no .docx was written to $out" }
+          $docx | Select-Object FullName, Length
+          $said = Get-Content C:\tmp\guard\app-trace.txt -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+          if ($said -notmatch "converted 1, failed 0") {
+            throw "the app did not report a successful conversion. Its trace says: $said"
+          }
+          Write-Host "the app reported one conversion, no failures"
+
+      - name: Publish the guard's evidence on a branch
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          git config --global --add safe.directory (Get-Location).Path
+          git config user.name "build bot"
+          git config user.email "build@users.noreply.github.com"
+          git checkout -B ci-models-evidence
+          New-Item -ItemType Directory -Force -Path docs/models | Out-Null
+          Copy-Item C:\tmp\guard\*.txt docs\models\ -Force -ErrorAction Continue
+          Copy-Item C:\tmp\guard\window.png docs\models\ -Force -ErrorAction Continue
+          "the model cache:" | Out-File docs\models\listing.txt -Encoding UTF8
+          Get-ChildItem C:\tmp\guard\hf -Recurse -File -ErrorAction SilentlyContinue |
+            Select-Object FullName, Length | Out-File docs\models\listing.txt -Append -Encoding UTF8
+          Get-ChildItem docs\models | Select-Object Name, Length
+          git add -A docs/models
+          git commit -m "Model download evidence from the Windows runner"
+          git push --force origin ci-models-evidence
+
   release:
     name: publish the installer and the portable zip
-    needs: [build-installer, windows-gui-uia]
+    needs: [build-installer, windows-gui-uia, models-download-guard]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -444,15 +552,20 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1
-          name: PDF to Accessible Word 1.0.1
+          tag_name: v1.0.2
+          name: PDF to Accessible Word 1.0.2
           body: |
+            1.0.2 fixes the first-run download of the OCR models, which failed in
+            1.0.1 in both the installed and the portable build: the download died
+            before it started, so no scanned PDF could be converted. If you have
+            1.0.1, replace it with this one.
+
             Windows app that turns a PDF into a Word file a screen reader can
             read: real headings, real tables, real lists.
 
             **Two downloads, pick one**
 
-            * `PDF-to-Accessible-Word-Setup-1.0.1.exe` - the installer. Start
+            * `PDF-to-Accessible-Word-Setup-1.0.2.exe` - the installer. Start
               menu entry, and it keeps your settings in your own user folder.
             * `PDF-to-Accessible-Word-Portable-Windows.zip` - no installation.
               Unzip it anywhere and run the exe inside. Everything, including
