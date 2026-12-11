@@ -375,7 +375,7 @@ jobs:
             read here, the Word file is written here, and the only internet use
             is the one-time download of the OCR models (about 89 MB), which you
             are asked about first. Source:
-            https://github.com/kumawatabhishek755/pdf-to-accessible-word
+            https://github.com/saral-ai-in/pdf-to-accessible-word
 
             Tested before this release was published, on GitHub's
             `windows-latest` runners: the headless tests convert four real PDFs;
