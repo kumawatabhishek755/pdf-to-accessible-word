@@ -114,6 +114,9 @@ class ElementSet:
     # How many page headers and footers were dropped, so the result can say so
     # instead of losing them silently.
     furniture_dropped: int = 0
+    # False when the heading levels are a guess: a scan has no font sizes to
+    # rank headings by, so the result must not imply a structure it invented.
+    heading_levels_inferred: bool = True
 
     @property
     def levels(self):
@@ -212,8 +215,18 @@ def _heading_levels(pages, pdf_path, dpi, verbose):
 def build_elements(pages, pdf_path, *, dpi=200, keep_furniture=False, verbose=False):
     levels, body_size, sizes, title_key = _heading_levels(pages, pdf_path, dpi, verbose)
 
-    out = ElementSet(body_size=body_size, heading_sizes=sizes)
+    out = ElementSet(body_size=body_size, heading_sizes=sizes,
+                     heading_levels_inferred=bool(sizes))
     for pno, page in enumerate(pages):
+        if getattr(page, "source", "") == "error":
+            # Indra could not read this page at all.  Saying nothing would leave
+            # a blind reader with a document that silently skips it.
+            note = getattr(page, "note", "") or "the reader gave no reason"
+            out.elements.append((
+                "note",
+                "Page %d of this PDF could not be read, so its text is missing "
+                "here. The reader said: %s" % (pno + 1, note)))
+            continue
         tables_html = re.findall(r"<table>.*?</table>", page.markdown or "", re.S | re.I)
         table_i = 0
         list_buffer = {"fmt": None, "items": [], "token": None}
@@ -326,6 +339,8 @@ def elements_to_markdown(elements) -> str:
             chunks.append("#" * el[1] + " " + el[2] + "\n")
         elif el[0] in ("para", "caption"):
             chunks.append(el[1] + "\n")
+        elif el[0] == "note":
+            chunks.append("> " + el[1] + "\n")
         elif el[0] == "list":
             for item in el[2]:
                 chunks.append(("- " if el[1] == "bullet" else "") + item)

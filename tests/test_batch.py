@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 from pdf_to_accessible_docx.blocks import CAPTION_RE, MAX_CAPTION_CHARS, _mark_captions
 from pdf_to_accessible_docx.core import ConvertResult, _read_problem, _write_problem
 from pdf_to_accessible_docx.engine import _dir_size_mb
+from pdf_to_accessible_docx.engine import folder_has_models
 from pdf_to_accessible_docx.tts import speech_error
 from pdf_to_accessible_docx.util import unique_output_names
 
@@ -221,7 +222,6 @@ def test_a_progress_window_that_is_already_closed_does_not_raise():
 
 
 def test_the_reported_language_is_the_one_the_text_carries():
-    from docx import Document
 
     from pdf_to_accessible_docx.core import verify_docx
     from pdf_to_accessible_docx.docxwriter import build_docx
@@ -279,6 +279,94 @@ def test_a_failure_does_not_say_the_file_name_twice():
     joined = "; ".join(error if name in error else "%s: %s" % (name, error)
                        for name, error in failed)
     assert joined.count("zero.pdf") == 1, joined
+
+
+def test_a_control_character_does_not_kill_the_conversion():
+    from docx import Document
+
+    from pdf_to_accessible_docx.docxwriter import build_docx
+    from pdf_to_accessible_docx.util import xml_safe
+
+    assert xml_safe("a\x00b\x07c\nok") == "abc\nok"
+    out = _tmp() / "control.docx"
+    build_docx([("para", "before\x00after"), ("heading", 1, "head\x0ber")], out, "t")
+    text = "\n".join(p.text for p in Document(str(out)).paragraphs)
+    assert "beforeafter" in text, text
+    assert "header" in text, text
+
+
+def test_a_page_the_reader_could_not_read_is_marked_and_counted():
+    from pdf_to_accessible_docx.blocks import build_elements
+
+    class Block(dict):
+        pass
+
+    class Page:
+        def __init__(self, source="ocr", note="", blocks=None, markdown=""):
+            self.source = source
+            self.note = note
+            self.blocks = blocks or []
+            self.markdown = markdown
+
+    pages = [
+        Page(blocks=[{"label": "Text", "text": "page one", "bbox": None}]),
+        Page(source="error", note="the page could not be rendered"),
+        Page(blocks=[{"label": "Text", "text": "page three", "bbox": None}]),
+    ]
+    out = build_elements(pages, Path("nothing.pdf"))
+    notes = [el for el in out.elements if el[0] == "note"]
+    assert len(notes) == 1, out.elements
+    assert "Page 2" in notes[0][1] and "could not be rendered" in notes[0][1], notes[0][1]
+
+    result = ConvertResult(output_path=Path("/x/a.docx"), pages=3, title="t",
+                           report={"failed_pages": [{"page": 2, "note": "x"}],
+                                   "language": "hi-IN"})
+    assert "1 page could not be read" in result.summary(), result.summary()
+    assert "2" in result.summary()
+
+
+def test_the_result_says_when_heading_levels_were_a_guess():
+    result = ConvertResult(output_path=Path("/x/a.docx"), pages=1, title="t",
+                           report={"heading_levels_inferred": False, "language": "hi-IN"})
+    assert "every heading is level 1" in result.summary(), result.summary()
+
+
+def test_a_model_folder_is_only_usable_when_it_is_complete():
+    folder = _tmp()
+    for name in ("det.onnx", "meta.json", "rec_cjk.onnx"):
+        (folder / name).write_bytes(b"x")
+    assert not folder_has_models(folder), "order.onnx missing must not count as usable"
+    (folder / "order.onnx").write_bytes(b"x")
+    assert folder_has_models(folder)
+    (folder / "rec_cjk.onnx").unlink()
+    assert not folder_has_models(folder), "no recogniser must not count as usable"
+
+
+def test_a_table_wider_than_word_allows_is_capped():
+    from docx import Document
+
+    from pdf_to_accessible_docx.docxwriter import MAX_TABLE_COLUMNS, build_docx
+
+    out = _tmp() / "wide.docx"
+    rows = [[(False, str(n)) for n in range(70)]]
+    build_docx([("table", rows)], out, "t")
+    table = Document(str(out)).tables[0]
+    assert len(table.columns) == MAX_TABLE_COLUMNS, len(table.columns)
+
+
+def test_settings_that_are_not_a_mapping_are_ignored():
+    from pdf_to_accessible_docx import paths, settings
+
+    folder = _tmp()
+    (folder / "settings.json").write_text("[1, 2, 3]", encoding="utf-8")
+    original, original_legacy = paths.settings_path, paths.legacy_settings_path
+    try:
+        paths.settings_path = lambda: folder / "settings.json"
+        paths.legacy_settings_path = lambda: folder / "no-legacy-here.json"
+        loaded = settings.load_settings()
+    finally:
+        paths.settings_path, paths.legacy_settings_path = original, original_legacy
+    assert loaded == {}, loaded
 
 
 def test_settings_are_written_atomically():

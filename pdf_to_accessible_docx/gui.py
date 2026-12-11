@@ -18,7 +18,6 @@ Three things do most of the work for a blind user:
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 import threading
@@ -364,7 +363,10 @@ class MainFrame(wx.Frame):
         self._automate = automate or []
         self._screenshot = screenshot
         self._converted = []
-        self.dpi = int(self.settings.get("dpi", 200) or 200)
+        try:
+            self.dpi = int(self.settings.get("dpi", 200) or 200)
+        except (TypeError, ValueError):
+            self.dpi = 200
         # detect: tag each paragraph by its own script, so an English page is not
         # read by a Hindi voice.  It is the default because the same user reads
         # both, and a wrong tag is heard, not seen.
@@ -952,17 +954,32 @@ class MainFrame(wx.Frame):
                               wx.OK | wx.ICON_INFORMATION) as dialog:
             dialog.ShowModal()
 
-    def on_listen(self, _event=None):
+    def _output_still_there(self, action):
+        """The .docx can be moved, deleted or on a stick that was pulled out."""
         if not self.last_output:
-            self.say("Convert a PDF first, then press Listen.", focus_status=True)
+            self.say("Convert a PDF first, then %s." % action, focus_status=True)
+            return False
+        if not self.last_output.exists():
+            self.say("The Word file is not there any more: %s. Convert the PDF again "
+                     "to make a new one, then %s." % (self.last_output, action),
+                     focus_status=True)
+            return False
+        return True
+
+    def on_listen(self, _event=None):
+        if not self._output_still_there("press Listen"):
             return
-        dialog = ListenDialog(self, self.last_output, self.speaker)
+        try:
+            dialog = ListenDialog(self, self.last_output, self.speaker)
+        except Exception as exc:  # noqa: BLE001
+            self.say("The Word file could not be read: %s. Convert the PDF again to "
+                     "make a new one." % short_error(exc), focus_status=True)
+            return
         dialog.ShowModal()
         dialog.Destroy()
 
     def on_save_audio(self, _event=None):
-        if not self.last_output:
-            self.say("Convert a PDF first, then save the audio.", focus_status=True)
+        if not self._output_still_there("save the audio"):
             return
         default = str(self.last_output.with_suffix(".wav"))
         with wx.FileDialog(self, "Save the document as audio", defaultFile=default,
@@ -1025,6 +1042,21 @@ class MainFrame(wx.Frame):
     # ---------------------------------------------------------------- close
     def on_close(self, _event=None):
         trace("on_close: entered")
+        if self._busy:
+            with wx.MessageDialog(
+                    self, "A conversion is still running. Closing now stops it, and "
+                          "the Word file it was writing may be incomplete.",
+                    "Still converting", wx.YES_NO | wx.ICON_QUESTION) as dialog:
+                dialog.SetYesNoLabels("&Stop and close", "&Keep converting")
+                if dialog.ShowModal() != wx.ID_YES:
+                    return
+            if self._progress is not None:
+                self._progress.cancelled = True
+            # Give the worker a moment to stop cleanly, so a half-written .docx is
+            # not left behind by a killed daemon thread.
+            deadline = time.time() + 15
+            while self._busy and time.time() < deadline:
+                time.sleep(0.1)
         self.settings["output_dir"] = str(self.output_dir)
         self.settings["speak_status"] = self.speak_status
         save_settings(self.settings)
@@ -1034,6 +1066,10 @@ class MainFrame(wx.Frame):
         except Exception as exc:  # noqa: BLE001
             trace("on_close: the speech engine would not stop: %r" % (exc,))
         trace("on_close: speech stopped")
+        try:
+            self.speaker.close()
+        except Exception:
+            pass
         self.Destroy()
         trace("on_close: window destroyed")
 
@@ -1118,8 +1154,22 @@ class App(wx.App):
         return True
 
     def OnExceptionInMainLoop(self):
-        trace("app: exception in the main loop: %r" % (sys.exc_info()[1],))
-        return False
+        """Say what happened and keep the window open.
+
+        Returning False tells wx to re-raise, which ends the program: a missing
+        output file used to close the app with no message at all.  A blind user
+        gets more from a window that is still there with a sentence in it.
+        """
+        problem = sys.exc_info()[1]
+        trace("app: exception in the main loop: %r" % (problem,))
+        try:
+            frame = self.GetTopWindow()
+            if frame is not None and hasattr(frame, "say"):
+                frame.say("Something went wrong: %s. The app is still open, so you "
+                          "can try again." % short_error(problem), speak=False)
+        except Exception:
+            pass
+        return True
 
 
 def main(argv=None):

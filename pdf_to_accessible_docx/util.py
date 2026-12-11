@@ -104,3 +104,15 @@ def short_error(text, limit=200):
         if marker in text:
             text = text.split(marker)[0]
     return text[:limit]
+
+
+# Everything lxml refuses: C0 controls except tab/newline/carriage return, and
+# lone surrogates that arrive from a badly decoded text layer.
+_BAD_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]")
+
+
+def xml_safe(text):
+    """Text Word will accept.  One control character used to kill a conversion."""
+    if not text:
+        return text
+    return _BAD_XML.sub("", str(text))

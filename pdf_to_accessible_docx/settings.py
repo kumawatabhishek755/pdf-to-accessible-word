@@ -22,9 +22,14 @@ def load_settings():
     """
     for path in (paths.settings_path(), paths.legacy_settings_path()):
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             continue
+        # The README tells people to edit this file, so a hand-made mistake must
+        # not stop the app before it draws: anything that is not a mapping is
+        # ignored, and the defaults are used.
+        if isinstance(data, dict):
+            return data
     return {}
 
 

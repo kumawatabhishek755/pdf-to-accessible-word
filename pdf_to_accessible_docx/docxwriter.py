@@ -16,6 +16,8 @@ from docx import Document
 from docx.oxml.ns import qn
 from docx.shared import Pt
 
+from .util import xml_safe
+
 HEADING_SIZES = {1: 18, 2: 14, 3: 12}
 BODY_SIZE = 11
 TABLE_SIZE = 10.5
@@ -42,6 +44,10 @@ def _set_run_fonts(rpr, font_name, size_pt=None, bold=None):
                 el = rpr.makeelement(qn(tag), {})
                 rpr.append(el)
             el.set(qn("w:val"), "1" if bold else "0")
+
+
+# Word refuses more than 63 columns in a table.
+MAX_TABLE_COLUMNS = 63
 
 
 def _set_language(rpr, lang):
@@ -159,6 +165,9 @@ def _set_document_language(doc, lang):
 
 
 def build_docx(elements, out_path, title, lang="hi-IN", font="Nirmala UI"):
+    """Write the .docx.  Every string is made XML-safe on the way in."""
+    def safe(text):
+        return xml_safe(text)
     doc = Document()
     # "detect" is a choice, not a language: the styles get a real tag, and every
     # run is then tagged with the language of its own text.
@@ -192,7 +201,7 @@ def build_docx(elements, out_path, title, lang="hi-IN", font="Nirmala UI"):
             pass
 
     _set_document_language(doc, lang if lang != "detect" else "hi-IN")
-    doc.core_properties.title = title
+    doc.core_properties.title = safe(title)
     doc.core_properties.language = lang if lang != "detect" else "hi-IN"
     doc.core_properties.comments = ""
 
@@ -200,17 +209,21 @@ def build_docx(elements, out_path, title, lang="hi-IN", font="Nirmala UI"):
     for position, el in enumerate(elements):
         kind = el[0]
         if kind == "title":
-            doc.add_paragraph(el[1], style="Title")
+            doc.add_paragraph(safe(el[1]), style="Title")
             pending_caption = None
         elif kind == "heading":
-            doc.add_heading(el[2], level=el[1])
+            doc.add_heading(safe(el[2]), level=el[1])
             pending_caption = None
         elif kind == "para":
-            doc.add_paragraph(el[1])
+            doc.add_paragraph(safe(el[1]))
+            pending_caption = None
+        elif kind == "note":
+            note = doc.add_paragraph()
+            note.add_run(safe(el[1])).italic = True
             pending_caption = None
         elif kind == "caption":
             p = doc.add_paragraph()
-            p.add_run(el[1]).italic = True
+            p.add_run(safe(el[1])).italic = True
             pending_caption = el[1]
         elif kind == "list":
             fmt, items = el[1], el[2]
@@ -224,13 +237,13 @@ def build_docx(elements, out_path, title, lang="hi-IN", font="Nirmala UI"):
             style = "List Bullet" if fmt == "bullet" else "List Number"
             for text in items:
                 p = doc.add_paragraph(style=style)
-                p.add_run(text)
+                p.add_run(safe(text))
                 if num_id is not None:
                     _apply_numpr(p, num_id)
             pending_caption = None
         elif kind == "table":
             rows = el[1]
-            ncols = max(len(r) for r in rows)
+            ncols = min(MAX_TABLE_COLUMNS, max(len(r) for r in rows))
             table = doc.add_table(rows=len(rows), cols=ncols)
             table.style = "Table Grid"
             for i, row in enumerate(rows):
@@ -238,7 +251,7 @@ def build_docx(elements, out_path, title, lang="hi-IN", font="Nirmala UI"):
                     cell = table.cell(i, j)
                     cell.text = ""
                     text = row[j][1] if j < len(row) else ""
-                    run = cell.paragraphs[0].add_run(text)
+                    run = cell.paragraphs[0].add_run(safe(text))
                     if i == 0 and row and row[j][0]:
                         run.bold = True
                     _set_run_fonts(run._r.get_or_add_rPr(), font, TABLE_SIZE)

@@ -20,7 +20,10 @@ from pathlib import Path
 HF_REPO = "datalab-to/indra-ocr"
 # Measured, not rounded: the 21 files this model set downloads add up to 89.1 MB.
 MODEL_MB_APPROX = 89
-MODEL_FILES = ("det.onnx", "rec.onnx", "meta.json")
+# What a usable model folder must hold.  rec is rec_<script>.onnx, and order.onnx
+# is optional to Indra but without it every page comes back empty, so a folder
+# missing it is "models incomplete", not "this PDF has no text".
+MODEL_FILES = ("det.onnx", "meta.json", "order.onnx")
 
 
 class ModelError(RuntimeError):
@@ -75,15 +78,22 @@ def _dir_size_mb(path: Path) -> float:
     return round(total / 1e6, 1)
 
 
+def folder_has_models(path) -> bool:
+    """True when this folder holds a complete set of model files."""
+    path = Path(path)
+    if not all((path / name).exists() for name in MODEL_FILES):
+        return False
+    return any(child.suffix == ".onnx" and child.name.startswith("rec")
+               for child in path.glob("rec*.onnx"))
+
+
 def local_model_dir():
-    """A user-supplied model folder, if one is configured."""
+    """A user-supplied model folder, if one is configured and complete."""
     p = os.environ.get("INDRA_OCR_MODEL_DIR")
     if not p:
         return None
     path = Path(p).expanduser()
-    if all((path / f).exists() for f in MODEL_FILES):
-        return path
-    return None
+    return path if folder_has_models(path) else None
 
 
 def models_present() -> bool:

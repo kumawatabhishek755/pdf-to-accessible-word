@@ -3,7 +3,7 @@
 ; Then:                 ISCC.exe packaging/installer.iss
 
 #define MyAppName "PDF to Accessible Word"
-#define MyAppVersion "1.0.5"
+#define MyAppVersion "1.0.6"
 #define MyAppPublisher "Abhishek Kumawat"
 #define MyAppURL "https://github.com/saralhq/pdf-to-accessible-word"
 #define MyAppExeName "PDF to Accessible Word.exe"

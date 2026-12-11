@@ -30,18 +30,15 @@ account, no cloud, nothing uploaded.
 
 1. इंस्टॉलर (सामान्य तरीका)। स्टार्ट मेन्यू में ऐप जुड़ जाता है:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.5/PDF-to-Accessible-Word-Setup-1.0.5.exe
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.6/PDF-to-Accessible-Word-Setup-1.0.6.exe
 
 2. पोर्टेबल ज़िप (इंस्टॉल किए बिना)। ज़िप खोलिए और अंदर की exe चलाइए:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.5/PDF-to-Accessible-Word-Portable-Windows.zip
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.6/PDF-to-Accessible-Word-Portable-Windows.zip
 
 सारे रिलीज़: https://github.com/saralhq/pdf-to-accessible-word/releases
 
-इंस्टॉलर पर हस्ताक्षर (code sign) नहीं हैं, इसलिए विंडोज़ "Windows protected
-your PC" दिखाएगा। **More info** दबाइए, फिर **Run anyway** दबाइए। यह चेतावनी
-हस्ताक्षर की कमी के बारे में है, फ़ाइल के बारे में नहीं। पोर्टेबल ज़िप की exe के
-लिए भी यही बात है।
+हस्ताक्षर नहीं हैं, इसलिए विंडोज़ पूछेगा; More info, फिर Run anyway दबाइए।
 
 अगर आप खुद बनाना चाहें, तो हर सफल CI रन की Actions टैब पर ऐप फ़ोल्डर, इंस्टॉलर
 और पोर्टेबल ज़िप आर्टिफ़ैक्ट के रूप में भी रहते हैं; वह वैकल्पिक रास्ता है।
@@ -143,8 +140,10 @@ The release is published only after those checks pass.
 * About 1 GB of RAM is enough: one worker, one thread, one page at a time
   (Indra peaks around 600 MB for an A4 page).
 * The OCR models (about 89 MB) are downloaded once, on your say-so.
-* `indra-ocr` is pinned to `>=1.2.0,<2` in `requirements.txt`, so a future major
-  release cannot quietly change how the OCR behaves underneath you.
+* Every dependency is pinned in `requirements.txt` (`indra-ocr==1.2.0` and the
+  rest), and the exact package list the build used is attached to each release
+  as `requirements-freeze.txt`, so two builds a month apart are the same
+  program and you can see what shipped.
 
 ### Install
 
@@ -152,17 +151,15 @@ Two downloads. Pick one.
 
 **The installer**, which adds a Start menu entry:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.5/PDF-to-Accessible-Word-Setup-1.0.5.exe
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.6/PDF-to-Accessible-Word-Setup-1.0.6.exe
 
 **The portable zip**, which needs no installation:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.5/PDF-to-Accessible-Word-Portable-Windows.zip
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.6/PDF-to-Accessible-Word-Portable-Windows.zip
 
 All releases: https://github.com/saralhq/pdf-to-accessible-word/releases
 
-Windows will show "Windows protected your PC" when you run either one, because
-they are not code-signed. Click **More info**, then **Run anyway**. That
-warning is about the missing signature, not about the file.
+Unsigned, so Windows will ask; choose More info, then Run anyway.
 
 If you would rather build it yourself, every green CI run also leaves the raw
 app folder, the installer and the portable zip as artifacts on the Actions tab;

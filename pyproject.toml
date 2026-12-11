@@ -1,0 +1,17 @@
+# Tool configuration only: the app is packaged with PyInstaller and its version
+# lives in pdf_to_accessible_docx/__init__.py, so there is one place to change.
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+exclude = ["packaging", "dist", "build", ".git"]
+
+[tool.ruff.lint]
+# F catches undefined names, which is how an unimported function reached a
+# published release: the window's Save audio error handler raised NameError
+# instead of showing its sentence.
+select = ["F", "E9"]
+
+[tool.ruff.lint.per-file-ignores]
+# The fixture generator is a tool, not shipped code.
+"tools/*" = ["F401"]

@@ -35,7 +35,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pytest
+          pip install pytest ruff
+
+      - name: Lint (an undefined name must never reach a release again)
+        run: python -m ruff check .
 
       - name: Show what Indra OCR resolved to
         run: python -c "import indra_ocr, sys; print(sys.version); print('indra-ocr', indra_ocr.__version__); print('models', indra_ocr.model_dir(math=False))"
@@ -78,6 +81,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-build.txt
+
+      - name: Record exactly what this build was made of
+        shell: pwsh
+        run: |
+          python -m pip freeze | Out-File -FilePath requirements-freeze.txt -Encoding utf8
+          Get-Content requirements-freeze.txt
 
       - name: Build the app (one folder, not single file)
         run: pyinstaller --noconfirm --clean packaging/pdf_to_accessible_word.spec
@@ -136,7 +145,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-installer
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            requirements-freeze.txt
 
       - name: Upload the portable zip
         uses: actions/upload-artifact@v4
@@ -569,28 +580,31 @@ jobs:
           # name, and nobody holding the file can tell which they have - which
           # is exactly what happened with 1.0.1.  A change to the app needs a new
           # version, not a new upload.
-          if gh release view v1.0.5 >/dev/null 2>&1; then
+          if gh release view v1.0.6 >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "v1.0.5 is already published; this run leaves it as it is."
+            echo "v1.0.6 is already published; this run leaves it as it is."
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "v1.0.5 has not been published yet; this run publishes it."
+            echo "v1.0.6 has not been published yet; this run publishes it."
           fi
 
       - uses: softprops/action-gh-release@v2
         if: steps.published.outputs.exists == 'false'
         with:
-          tag_name: v1.0.5
-          name: PDF to Accessible Word 1.0.5
+          tag_name: v1.0.6
+          name: PDF to Accessible Word 1.0.6
           body: |
-            1.0.5 fixes four more things the audit found in 1.0.4. Cancelling from
-            the progress window now says the conversion was cancelled, instead of
-            telling you your PDF held no readable text; Save audio always comes back
-            with a sentence, even on a machine whose speech engine hangs; the
-            message about a name already being taken says which of the two reasons
-            it is; and if a cancelled model download had already finished, the app
-            says the models are ready rather than asking you to fetch 89 MB you
-            already have.
+            1.0.6 fixes what a static analysis of the real code found. A page the
+            OCR engine could not read is no longer lost: the document marks where it
+            was, the result says how many pages are missing, and the page count no
+            longer implies they are there. One stray control character can no longer
+            kill a conversion. Ctrl+L and Ctrl+S say so when the Word file has been
+            moved or deleted, instead of closing the app. Closing the window during a
+            conversion asks first. A scanned PDF whose heading levels could not be
+            read now says so instead of implying structure it invented. An incomplete
+            model folder is reported as incomplete models rather than as an unreadable
+            PDF. Dependencies are pinned, the exact freeze is attached to this
+            release, and the build now runs a linter that fails on an undefined name.
 
             Everything 1.0.3 fixed is still fixed: no Word file you already have is
             replaced, two PDFs with the same name get two names, a damaged or
@@ -604,7 +618,7 @@ jobs:
 
             **Two downloads, pick one**
 
-            * `PDF-to-Accessible-Word-Setup-1.0.5.exe` - the installer. Start
+            * `PDF-to-Accessible-Word-Setup-1.0.6.exe` - the installer. Start
               menu entry, and it keeps your settings in your own user folder.
             * `PDF-to-Accessible-Word-Portable-Windows.zip` - no installation.
               Unzip it anywhere and run the exe inside. Everything, including
@@ -642,6 +656,7 @@ jobs:
           files: |
             dist/*.exe
             dist/*.zip
+            dist/requirements-freeze.txt
 
   desktop-and-speech:
     name: real desktop window and Windows speech

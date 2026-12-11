@@ -14,7 +14,6 @@ connection.
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -70,6 +69,9 @@ class Speaker:
 
     def stop(self) -> None:
         pass
+
+    def close(self) -> None:
+        """Release anything the engine keeps open.  Safe to call twice."""
 
     def save_wav(self, text: str, path) -> None:
         raise NotImplementedError
@@ -217,15 +219,27 @@ class PhononSpeaker(Speaker):
             raise RuntimeError("No Phonon model folder is set.")
         self._tts = ptts.TTS(self.model_dir, lang=lang, quant=quant, device="cpu")
         self._playing = None
+        # One folder for this speaker, not one per spoken paragraph: a book read
+        # aloud used to leave a temp folder behind for every sentence.
+        self._workdir = None
 
     @property
     def available(self):
         return True
 
     def speak(self, text: str) -> None:
-        path = Path(tempfile.mkdtemp()) / "say.wav"
+        if self._workdir is None:
+            self._workdir = Path(tempfile.mkdtemp(prefix="pdf2aw-speech-"))
+        path = self._workdir / "say.wav"
         self._tts.save(str(path), text)
         self._play(path)
+
+    def close(self) -> None:
+        import shutil
+
+        if self._workdir is not None:
+            shutil.rmtree(self._workdir, ignore_errors=True)
+            self._workdir = None
 
     def _play(self, path: Path) -> None:
         if os.name == "nt":

@@ -56,6 +56,17 @@ class ConvertResult:
                    r.get("list_paragraphs", 0), "" if r.get("list_paragraphs") == 1 else "s",
                    r.get("tables", 0), "" if r.get("tables") == 1 else "s",
                    language))
+        failed = r.get("failed_pages") or []
+        if failed:
+            text += (" %d page%s could not be read and %s marked in the document "
+                     "where %s were: %s."
+                     % (len(failed), "" if len(failed) == 1 else "s",
+                        "is" if len(failed) == 1 else "are",
+                        "it" if len(failed) == 1 else "they",
+                        ", ".join(str(item.get("page")) for item in failed)))
+        if not r.get("heading_levels_inferred", True):
+            text += (" Heading levels could not be read from this PDF (it has no text "
+                     "layer to compare sizes with), so every heading is level 1.")
         dropped = r.get("furniture_dropped") or 0
         if dropped:
             text += (" %d page header or footer block%s left out; turn on Keep page "
@@ -93,10 +104,15 @@ def convert_pdf(pdf_path, out_path, options=None, progress=None, cancel=None,
 
     say(0.01 if total else None, "Reading %s" % pdf_path.name)
     pages = []
+    failed_pages = []
     try:
         for index, page in engine.iter_pages(pdf_path, max_pages=opts.max_pages):
             if cancel and cancel():
                 raise ConversionCancelled("The conversion was cancelled.")
+            if getattr(page, "source", "") == "error":
+                failed_pages.append({"page": index + 1,
+                                     "note": getattr(page, "note", "") or "no reason given"})
+                say(None, "Page %d could not be read" % (index + 1))
             pages.append(page)
             done = index + 1
             fraction = (done / float(total)) * 0.85 if total else None
@@ -110,11 +126,23 @@ def convert_pdf(pdf_path, out_path, options=None, progress=None, cancel=None,
 
     if not pages:
         raise ConversionError("Nothing could be read from %s." % pdf_path.name)
+    if failed_pages and len(failed_pages) == len(pages):
+        raise ConversionError(
+            "%s could not be read at all: every page failed. The reader said: %s"
+            % (pdf_path.name, failed_pages[0]["note"]))
 
     say(0.9, "Building the Word document")
     elements = build_elements(pages, pdf_path, dpi=opts.dpi,
                               keep_furniture=opts.keep_furniture, verbose=opts.verbose)
     if not elements.elements:
+        from .engine import models_present
+        if not models_present():
+            # The models can look installed and still be incomplete; blaming the
+            # PDF for that sends the user looking at the wrong thing.
+            raise ConversionError(
+                "The OCR models are missing or incomplete, so nothing could be read "
+                "from %s. Download them again from the Convert menu, Download OCR "
+                "models." % pdf_path.name)
         raise ConversionError("The pages of %s held no readable text." % pdf_path.name)
 
     normalization = {}
@@ -133,13 +161,17 @@ def convert_pdf(pdf_path, out_path, options=None, progress=None, cancel=None,
         raise ConversionError(_write_problem(exc, out_path)) from exc
 
     if opts.keep_md:
-        Path(opts.keep_md).write_text(elements_to_markdown(elements.elements), encoding="utf-8")
+        keep_md = Path(opts.keep_md)
+        keep_md.parent.mkdir(parents=True, exist_ok=True)
+        keep_md.write_text(elements_to_markdown(elements.elements), encoding="utf-8")
 
     say(0.97, "Checking the Word file")
     report = verify_docx(out_path)
     report["body_size"] = elements.body_size
     report["heading_sizes"] = elements.heading_sizes
     report["furniture_dropped"] = elements.furniture_dropped
+    report["failed_pages"] = failed_pages
+    report["heading_levels_inferred"] = elements.heading_levels_inferred
     report["normalization"] = normalization
     say(1.0, "Finished")
     return ConvertResult(output_path=out_path, pages=len(pages), title=title,
