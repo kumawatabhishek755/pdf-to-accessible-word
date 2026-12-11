@@ -841,7 +841,7 @@ class MainFrame(wx.Frame):
             "downloads the OCR models, once.\n\n"
             "%s"
             "This app is free and open source. Source code:\n"
-            "https://github.com/saral-ai-in/pdf-to-accessible-word\n\n"
+            "https://github.com/saralhq/pdf-to-accessible-word\n\n"
             "Reading is done by Indra OCR. The app is MIT licensed; the OCR "
             "models have their own licence, shown in THIRD_PARTY.md in the "
             "source." % (APP_NAME, where))

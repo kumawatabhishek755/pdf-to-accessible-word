@@ -5,7 +5,7 @@ levels, real tables with a marked header row, real lists, a document title and
 the document language. It runs entirely on your own Windows computer. No
 account, no cloud, nothing uploaded.
 
-**Source:** https://github.com/saral-ai-in/pdf-to-accessible-word
+**Source:** https://github.com/saralhq/pdf-to-accessible-word
 
 ---
 
@@ -30,13 +30,13 @@ account, no cloud, nothing uploaded.
 
 1. इंस्टॉलर (सामान्य तरीका)। स्टार्ट मेन्यू में ऐप जुड़ जाता है:
 
-    https://github.com/saral-ai-in/pdf-to-accessible-word/releases/download/v1.0.1/PDF-to-Accessible-Word-Setup-1.0.1.exe
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.1/PDF-to-Accessible-Word-Setup-1.0.1.exe
 
 2. पोर्टेबल ज़िप (इंस्टॉल किए बिना)। ज़िप खोलिए और अंदर की exe चलाइए:
 
-    https://github.com/saral-ai-in/pdf-to-accessible-word/releases/download/v1.0.1/PDF-to-Accessible-Word-Portable-Windows.zip
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.1/PDF-to-Accessible-Word-Portable-Windows.zip
 
-सारे रिलीज़: https://github.com/saral-ai-in/pdf-to-accessible-word/releases
+सारे रिलीज़: https://github.com/saralhq/pdf-to-accessible-word/releases
 
 इंस्टॉलर पर हस्ताक्षर (code sign) नहीं हैं, इसलिए विंडोज़ "Windows protected
 your PC" दिखाएगा। **More info** दबाइए, फिर **Run anyway** दबाइए। यह चेतावनी
@@ -148,13 +148,13 @@ Two downloads. Pick one.
 
 **The installer**, which adds a Start menu entry:
 
-    https://github.com/saral-ai-in/pdf-to-accessible-word/releases/download/v1.0.1/PDF-to-Accessible-Word-Setup-1.0.1.exe
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.1/PDF-to-Accessible-Word-Setup-1.0.1.exe
 
 **The portable zip**, which needs no installation:
 
-    https://github.com/saral-ai-in/pdf-to-accessible-word/releases/download/v1.0.1/PDF-to-Accessible-Word-Portable-Windows.zip
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.1/PDF-to-Accessible-Word-Portable-Windows.zip
 
-All releases: https://github.com/saral-ai-in/pdf-to-accessible-word/releases
+All releases: https://github.com/saralhq/pdf-to-accessible-word/releases
 
 Windows will show "Windows protected your PC" when you run either one, because
 they are not code-signed. Click **More info**, then **Run anyway**. That
