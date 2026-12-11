@@ -623,15 +623,15 @@ jobs:
           # "not published"; anything else stops the job rather than publishing.
           set -e
           repo="$GITHUB_REPOSITORY"
-          if gh api "repos/$repo/releases/tags/v1.0.9" > rel.json 2> err.txt; then
+          if gh api "repos/$repo/releases/tags/v1.0.10" > rel.json 2> err.txt; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "v1.0.9 is already published; this run leaves it as it is."
-            gh api "repos/$repo/releases/tags/v1.0.9" --jq '.assets[] | "\(.name) \(.size) bytes, updated \(.updated_at)"'
+            echo "v1.0.10 is already published; this run leaves it as it is."
+            gh api "repos/$repo/releases/tags/v1.0.10" --jq '.assets[] | "\(.name) \(.size) bytes, updated \(.updated_at)"'
           elif grep -q "Not Found" err.txt; then
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "v1.0.9 has not been published yet; this run publishes it."
+            echo "v1.0.10 has not been published yet; this run publishes it."
           else
-            echo "could not read the v1.0.9 release, so this run will not publish:"
+            echo "could not read the v1.0.10 release, so this run will not publish:"
             cat err.txt
             exit 1
           fi
@@ -639,30 +639,32 @@ jobs:
       - uses: softprops/action-gh-release@v2
         if: steps.published.outputs.exists == 'false'
         with:
-          tag_name: v1.0.9
-          name: PDF to Accessible Word 1.0.9
+          tag_name: v1.0.10
+          name: PDF to Accessible Word 1.0.10
           body: |
-            1.0.9 gives the Word file a real heading hierarchy.
+            1.0.10 fixes two things in the first-run experience.
 
-            Before this, every heading the reader found was written at the same
-            level. A screen reader's heading list was a flat list of equal items,
-            so a book could not be navigated. The level now comes from the
-            strongest thing the document itself offers, in this order: the PDF's
-            own bookmarks; the depth of its section numbering ("1." against
-            "1.1", in ASCII or Devanagari digits); the font size of a digital
-            PDF; the measured line height of a scan. When none of them gives a
-            hierarchy, the headings stay flat rather than inventing one, and the
-            result says so.
+            **The model prompt keeps its paragraphs.** 1.0.9 glued the English
+            question onto the end of the Hindi sentence, so the dialog read
+            "...Not now, then Download them now?" as one line. The question has
+            its own paragraph again, in English and in Hindi.
 
-            Two smaller things. The first-run model prompt now says the download
-            cannot be interrupted once it starts, so the choice is informed
-            before 89 MB is spent on metered data. And a build no longer writes
-            evidence branches into the repository on every push; that evidence
-            is kept with the run.
+            **The result says when the top line became the title.** A document
+            whose first line is set much larger than its headings has that line
+            written as the Word Title style, and it is then not counted as a
+            heading. The summary now says so: "The largest line at the top was
+            taken as the document title, so it is not counted as a heading." A
+            heading count that drops by one without a reason is a confusing
+            count.
+
+            Everything 1.0.9 added is unchanged: the heading hierarchy from the
+            PDF's bookmarks, its section numbering (in ASCII or Devanagari
+            digits), its font sizes or its measured line heights, and the flat
+            output when none of them gives a hierarchy.
 
             **Two downloads, pick one**
 
-            * `PDF-to-Accessible-Word-Setup-1.0.9.exe` - the installer. Start
+            * `PDF-to-Accessible-Word-Setup-1.0.10.exe` - the installer. Start
               menu entry, and it keeps your settings in your own user folder.
             * `PDF-to-Accessible-Word-Portable-Windows.zip` - no installation.
               Unzip it anywhere and run the exe inside. Everything, including
@@ -709,9 +711,9 @@ jobs:
           set -e
           repo="$GITHUB_REPOSITORY"
           older=$(gh release list --repo "$repo" --limit 20 \
-                    --json tagName --jq '.[].tagName' | grep -v '^v1.0.9$' || true)
+                    --json tagName --jq '.[].tagName' | grep -v '^v1.0.10$' || true)
           for tag in $older; do
-            echo "removing $tag, superseded by v1.0.9"
+            echo "removing $tag, superseded by v1.0.10"
             gh release delete "$tag" --repo "$repo" --yes --cleanup-tag
           done
           echo "releases now:"

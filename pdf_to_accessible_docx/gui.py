@@ -28,7 +28,7 @@ import wx
 
 from . import paths, reader, tts
 from .tts import speech_error
-from .gui_helpers import bounded_answer, step_dialog
+from .gui_helpers import bounded_answer, model_prompt, step_dialog
 from .settings import default_output_dir, load_settings, save_settings
 from .core import ConversionError, ConvertOptions, convert_pdf
 from .engine import (MODEL_MB_APPROX, ConversionCancelled, ModelError,
@@ -699,29 +699,7 @@ class MainFrame(wx.Frame):
             wx.CallAfter(self._offer_models)
 
     def _offer_models(self):
-        message = (
-            "The OCR engine needs its models before it can read a PDF."
-            "\n\n"
-            "They are about %d megabytes, they are downloaded once, and they stay on this "
-            "computer. Nothing is sent anywhere."
-            "\n\n"
-            "Once the download starts it cannot be interrupted, so press Not now if you are on "
-            "metered data."
-            "\n\n"
-            "\u0913\u0938\u0940\u0906\u0930 \u092e\u0949\u0921\u0932 \u0932\u0917\u092d\u0917 %d "
-            "\u092e\u0947\u0917\u093e\u092c\u093e\u0907\u091f \u0915\u0947 \u0939\u0948\u0902, "
-            "\u090f\u0915 \u092c\u093e\u0930 \u0921\u093e\u0909\u0928\u0932\u094b\u0921 "
-            "\u0939\u094b\u0915\u0930 \u0907\u0938\u0940 "
-            "\u0915\u0902\u092a\u094d\u092f\u0942\u091f\u0930 \u092a\u0930 "
-            "\u0930\u0939\u0924\u0947 \u0939\u0948\u0902\u0964"
-            "\n\n"
-            "\u0921\u093e\u0909\u0928\u0932\u094b\u0921 \u0936\u0941\u0930\u0942 "
-            "\u0939\u094b\u0928\u0947 \u0915\u0947 \u092c\u093e\u0926 \u0930\u094b\u0915\u093e "
-            "\u0928\u0939\u0940\u0902 \u091c\u093e \u0938\u0915\u0924\u093e, "
-            "\u0907\u0938\u0932\u093f\u090f \u092e\u0940\u091f\u0930\u094d\u0921 "
-            "\u0921\u0947\u091f\u093e \u092a\u0930 \u0939\u094b\u0902 \u0924\u094b Not now "
-            "\u0926\u092c\u093e\u090f\u0902\u0964 "
-            "Download them now?" % (MODEL_MB_APPROX, MODEL_MB_APPROX))
+        message = model_prompt(MODEL_MB_APPROX)
         with wx.MessageDialog(self, message, "OCR models", wx.YES_NO | wx.ICON_QUESTION) as dialog:
             dialog.SetYesNoLabels("&Download now", "&Not now")
             answer = dialog.ShowModal()

@@ -56,6 +56,11 @@ class ConvertResult:
                    r.get("list_paragraphs", 0), "" if r.get("list_paragraphs") == 1 else "s",
                    r.get("tables", 0), "" if r.get("tables") == 1 else "s",
                    language))
+        if r.get("title_from_document"):
+            # The top line was promoted to the Word Title style, so it is not in
+            # the heading count.  Without this the count just looks wrong.
+            text += (" The largest line at the top was taken as the document title, "
+                     "so it is not counted as a heading.")
         failed = r.get("failed_pages") or []
         if failed:
             text += (" %d page%s could not be read and %s marked in the document "
@@ -176,6 +181,7 @@ def convert_pdf(pdf_path, out_path, options=None, progress=None, cancel=None,
     report["furniture_dropped"] = elements.furniture_dropped
     report["failed_pages"] = failed_pages
     report["heading_levels_inferred"] = elements.heading_levels_inferred
+    report["title_from_document"] = bool(elements.title)
     report["normalization"] = normalization
     say(1.0, "Finished")
     return ConvertResult(output_path=out_path, pages=len(pages), title=title,

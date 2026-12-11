@@ -21,19 +21,19 @@ on:
       asset_url:
         description: "portable zip to test"
         required: false
-        default: "https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.4/PDF-to-Accessible-Word-Portable-Windows.zip"
+        default: "https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.9/PDF-to-Accessible-Word-Portable-Windows.zip"
       asset_bytes:
         description: "expected size of that zip (0 to skip the check)"
         required: false
-        default: "119542089"
+        default: "119564371"
       fixtures_ref:
         description: "tag the test PDFs are fetched from"
         required: false
-        default: "v1.0.4"
+        default: "v1.0.9"
       label:
         description: "names the evidence branch, so two builds can be compared"
         required: false
-        default: "1.0.4"
+        default: "1.0.9"
 
 # This job writes nothing to the app. The one write it needs is its own evidence:
 # the case log is committed to a ci-bug-audit branch, the same way the app's own
@@ -107,7 +107,8 @@ jobs:
 
           IN = Path(r"C:\tmp\audit\in"); IN.mkdir(parents=True, exist_ok=True)
           base = "https://raw.githubusercontent.com/saralhq/pdf-to-accessible-word/%s/tests/fixtures/" % os.environ["FIXTURES_REF"]
-          for name in ("structured_en.pdf", "hindi_scan.pdf", "hindi_legacy.pdf", "hindi_cleanup.pdf"):
+          for name in ("structured_en.pdf", "hindi_scan.pdf", "hindi_legacy.pdf",
+                           "hindi_cleanup.pdf", "hindi_scan_nested.pdf", "outlined_en.pdf"):
               target = IN / name
               urllib.request.urlretrieve(base + name, target)
               print("fetched %-20s %d bytes" % (name, target.stat().st_size))
@@ -420,23 +421,26 @@ jobs:
                        "cannot be created", "add a pdf first", "could not be downloaded")
 
               def wait_final(self, timeout=None):
-                  """Wait for a sentence that is new since this call started.
+                  """Wait for a final sentence, with the same check every other case uses.
 
-                  Comparing against the text at entry matters after a cancel: the
-                  previous batch's sentence is still in the box, and matching it
-                  again would return before the new work had done anything.
+                  This used to slice the Messages box by its text at entry, which
+                  stopped matching while a modal dialog was up and burned the whole
+                  timeout in cases 15, 19 and 20. The plain whole-text check below,
+                  plus the progress poll, is what the other cases run and what works.
+                  None of these cases can see a sentence left over from an earlier
+                  batch, so nothing is lost by matching the whole box.
                   """
                   timeout = timeout or self.timeout
-                  start_text = self.messages()
                   end = time.time() + timeout
                   while time.time() < end:
-                      full = self.messages()
-                      fresh = full[len(start_text):] if full.startswith(start_text) else full
-                      if any(p in fresh.lower() for p in self.FINAL):
-                          return full
+                      for s in self.progress_steps():
+                          pass
+                      said = self.messages().lower()
+                      if any(p in said for p in self.FINAL):
+                          return self.messages()
                       if self.proc.poll() is not None:
-                          return full
-                      time.sleep(0.5)
+                          return self.messages()
+                      time.sleep(0.4)
                   note("NOTE: no final sentence within %ds; the app is still busy" % timeout)
                   return self.messages()
 
@@ -941,8 +945,13 @@ jobs:
                       from pywinauto import Desktop
                       app = App(EXE2, out, "cancel-download", timeout=300)
                       app.connect(dismiss=False)
-                      row = next((r for r in windows_of(app.proc.pid)
-                                  if "ocr models" in (r["title"] or "").lower()), None)
+                      row = None
+                      for _ in range(60):
+                          row = next((r for r in windows_of(app.proc.pid)
+                                      if "ocr models" in (r["title"] or "").lower()), None)
+                          if row is not None:
+                              break
+                          time.sleep(0.5)
                       if row is None:
                           raise RuntimeError("the first-run model prompt did not appear")
                       dlg = Desktop(backend="uia").window(handle=row["hwnd"])
@@ -986,6 +995,59 @@ jobs:
                       if app is not None:
                           app.close()
                       endblock("21-cancel-the-model-download")
+
+              def case_headings(name, path, out_dir, timeout=300):
+                  """Convert one PDF and print the heading structure the Word file got.
+
+                  1.0.9 infers heading levels from the outline, the section numbering,
+                  the font size or the measured line height. The app's own summary
+                  gives counts per level; this prints the styles in document order, so
+                  the hierarchy can be checked against what the page actually shows.
+                  """
+                  block(name)
+                  app = None
+                  try:
+                      print("   input(s): %r" % ([str(path)],), flush=True)
+                      app = App(EXE, out_dir, re.sub(r"[^a-z0-9]+", "-", name.lower()),
+                                timeout=timeout)
+                      app.connect()
+                      app.add_file(path)
+                      app.press("^{ENTER}")
+                      app.answer_prompt(3)
+                      app.wait_final(timeout)
+                      report(name, app, None)
+                      for made in sorted(Path(out_dir).glob("*.docx")):
+                          try:
+                              import docx as _docx
+                              d = _docx.Document(str(made))
+                          except Exception as exc:
+                              note("could not read %s: %r" % (made.name, exc))
+                              continue
+                          rows = [(p.style.name, p.text.strip()) for p in d.paragraphs
+                                  if p.text.strip() and p.style.name != "Normal"]
+                          print("   %s: what a screen reader will hear, in order:" % made.name,
+                                flush=True)
+                          for style, text in rows[:12]:
+                              print("      %-12s %s" % (style, text[:60]), flush=True)
+                          used = {}
+                          for style, _text in rows:
+                              used[style] = used.get(style, 0) + 1
+                          print("   %s: styles used %r" % (made.name, used), flush=True)
+                  except Exception:
+                      print("   THE DRIVER FAILED ON THIS CASE:", flush=True)
+                      traceback.print_exc()
+                  finally:
+                      if app is not None:
+                          app.close()
+                      endblock(name)
+
+              if want("22-nested-scan"):
+                  case_headings("22-scanned-hindi-with-a-real-hierarchy",
+                                IN / "hindi_scan_nested.pdf", OUT / "c22")
+
+              if want("23-outlined"):
+                  case_headings("23-digital-pdf-with-bookmarks",
+                                IN / "outlined_en.pdf", OUT / "c23")
 
               print("\n\n===== ALL CASES FINISHED =====", flush=True)
 

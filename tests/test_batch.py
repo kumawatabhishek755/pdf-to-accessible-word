@@ -551,6 +551,32 @@ def test_with_no_signal_at_all_the_headings_stay_flat_and_say_so():
     assert inferred is False, "nothing was read, so the levels must not be claimed"
 
 
+def test_the_model_prompt_keeps_its_paragraphs_and_its_question():
+    from pdf_to_accessible_docx.gui_helpers import model_prompt
+
+    said = model_prompt(89)
+    assert said.count("\n\n") == 5, said.count("\n\n")
+    assert said.endswith("Download them now?"), repr(said[-40:])
+    assert "cannot be interrupted" in said
+    assert "\u0926\u092c\u093e\u090f\u0902\u0964\n\nDownload them now?" in said, "the question must have its own paragraph"
+
+
+def test_the_summary_says_when_the_top_line_became_the_title():
+    result = ConvertResult(output_path=Path("/x/a.docx"), pages=1, title="t",
+                           report={"headings": {1: 2}, "title_from_document": True,
+                                   "language": "hi-IN"})
+    said = result.summary()
+    assert "largest line at the top was taken as the document title" in said, said
+    assert "Heading 1: 2" in said, said
+
+
+def test_a_summary_with_no_title_element_says_nothing_about_one():
+    result = ConvertResult(output_path=Path("/x/a.docx"), pages=1, title="t",
+                           report={"headings": {1: 3}, "title_from_document": False,
+                                   "language": "hi-IN"})
+    assert "document title" not in result.summary()
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):
