@@ -601,14 +601,26 @@ jobs:
           # A version is published once.  Replacing the files of a release that
           # already went out puts a fixed build and a broken one under the same
           # name, and nobody holding the file can tell which they have - which
-          # is exactly what happened with 1.0.1.  A change to the app needs a new
-          # version, not a new upload.
-          if gh release view v1.0.7 >/dev/null 2>&1; then
+          # is exactly what happened with 1.0.1, and again with 1.0.7 when this
+          # check was written without naming the repository: the job has no
+          # checkout, `gh release view` could not work out where it was, failed,
+          # and the failure was read as "not published yet".
+          #
+          # So: name the repository, and fail closed.  Only a genuine 404 means
+          # "not published"; anything else stops the job rather than publishing.
+          set -e
+          repo="$GITHUB_REPOSITORY"
+          if gh api "repos/$repo/releases/tags/v1.0.7" > rel.json 2> err.txt; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "v1.0.7 is already published; this run leaves it as it is."
-          else
+            gh api "repos/$repo/releases/tags/v1.0.7" --jq '.assets[] | "\(.name) \(.size) bytes, updated \(.updated_at)"'
+          elif grep -q "Not Found" err.txt; then
             echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "v1.0.7 has not been published yet; this run publishes it."
+          else
+            echo "could not read the v1.0.7 release, so this run will not publish:"
+            cat err.txt
+            exit 1
           fi
 
       - uses: softprops/action-gh-release@v2
