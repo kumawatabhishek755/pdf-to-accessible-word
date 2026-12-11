@@ -8,6 +8,12 @@ fixtures/hindi_legacy.pdf    Devanagari image + a legacy-font ASCII text layer
                              visible text and the text layer disagree)
 fixtures/hindi_cleanup.pdf   correct Hindi, drawn with a real Devanagari font:
                              the page the cleanup pass must not damage
+fixtures/hindi_scan_nested.pdf  a scan whose sections are numbered 1. and 1.1
+                             in Devanagari digits, so the heading hierarchy has
+                             to come from the numbering
+fixtures/outlined_en.pdf     a digital PDF with bookmarks and no section
+                             numbers, so the hierarchy has to come from the
+                             document's own outline
 
 Only the last two need OCR, and that is the point: they are the cases where a
 screen reader gets garbage from the PDF but real Hindi from the .docx.
@@ -107,6 +113,7 @@ def structured_en(path: Path) -> None:
 
 def _hindi_image(lines, path, width=1240):
     """Draw Devanagari with PIL (raqm shapes it) into a white page image."""
+    fnt_title = ImageFont.truetype(DEVA_BOLD, 58)
     fnt_h1 = ImageFont.truetype(DEVA_BOLD, 40)
     fnt_h2 = ImageFont.truetype(DEVA_BOLD, 30)
     fnt = ImageFont.truetype(DEVA, 24)
@@ -114,20 +121,20 @@ def _hindi_image(lines, path, width=1240):
     d = ImageDraw.Draw(img)
     y = 90
     for kind, text in lines:
-        f = {"h1": fnt_h1, "h2": fnt_h2, "p": fnt, "li": fnt}[kind]
+        f = {"title": fnt_title, "h1": fnt_h1, "h2": fnt_h2, "p": fnt, "li": fnt}[kind]
         x = 70 if kind != "li" else 100
         d.text((x, y), text, font=f, fill="black")
-        y += {("h1"): 70, ("h2"): 60, ("p"): 46, ("li"): 44}[kind]
+        y += {("title"): 95, ("h1"): 70, ("h2"): 60, ("p"): 46, ("li"): 44}[kind]
     img.convert("L").save(path, "JPEG", quality=85)
     return path
 
 
 HINDI = [
-    ("h1", "\u091c\u0932 \u0938\u0902\u0930\u0915\u094d\u0937\u0923 \u0930\u093f\u092a\u094b\u0930\u094d\u091f"),
-    ("h2", "\u0967. \u092a\u0930\u093f\u091a\u092f"),
+    ("title", "\u091c\u0932 \u0938\u0902\u0930\u0915\u094d\u0937\u0923 \u0930\u093f\u092a\u094b\u0930\u094d\u091f"),
+    ("h1", "\u0967. \u092a\u0930\u093f\u091a\u092f"),
     ("p", "\u092f\u0939 \u0930\u093f\u092a\u094b\u0930\u094d\u091f \u0917\u093e\u0902\u0935\u094b\u0902 \u092e\u0947\u0902 \u092a\u0940\u0928\u0947 \u0915\u0947 \u092a\u093e\u0928\u0940 \u0915\u0940 \u0938\u094d\u0925\u093f\u0924\u093f \u092a\u0930 \u0939\u0948\u0964"),
     ("p", "\u0938\u0930\u094d\u0935\u0947\u0915\u094d\u0937\u0923 \u0926\u094b \u091c\u093f\u0932\u094b\u0902 \u092e\u0947\u0902 \u0915\u093f\u092f\u093e \u0917\u092f\u093e \u0925\u093e\u0964"),
-    ("h2", "\u0968. \u0928\u0924\u0940\u091c\u0947"),
+    ("h1", "\u0968. \u0928\u0924\u0940\u091c\u0947"),
     ("li", "\u2022 \u092a\u093e\u0928\u0940 \u0926\u093f\u0928 \u092e\u0947\u0902 \u0915\u0947\u0935\u0932 \u090f\u0915 \u0918\u0902\u091f\u093e \u092e\u093f\u0932\u0924\u093e \u0939\u0948\u0964"),
     ("li", "\u2022 \u0928\u0932\u0915\u0942\u092a \u092c\u093e\u0930-\u092c\u093e\u0930 \u0916\u0930\u093e\u092c \u0939\u094b\u0924\u0947 \u0939\u0948\u0902\u0964"),
     ("li", "\u2022 \u0932\u094b\u0917 \u092a\u093e\u0928\u0940 \u0916\u0941\u0932\u0947 \u092c\u0930\u094d\u0924\u0928\u094b\u0902 \u092e\u0947\u0902 \u0930\u0916\u0924\u0947 \u0939\u0948\u0902\u0964"),
@@ -202,12 +209,87 @@ def hindi_cleanup(path: Path) -> None:
     c.save()
 
 
+NESTED_HINDI = [
+    ("title", "\u091c\u0932 \u0938\u0902\u0930\u0915\u094d\u0937\u0923 \u0930\u093f\u092a\u094b\u0930\u094d\u091f"),
+    ("h1", "\u0967. \u092a\u0930\u093f\u091a\u092f"),
+    ("p", "\u092f\u0939 \u0930\u093f\u092a\u094b\u0930\u094d\u091f \u0917\u093e\u0902\u0935\u094b\u0902 \u092e\u0947\u0902 \u092a\u0940\u0928\u0947 \u0915\u0947 \u092a\u093e\u0928\u0940 \u0915\u0940 \u0938\u094d\u0925\u093f\u0924\u093f \u092a\u0930 \u0939\u0948\u0964"),
+    ("h2", "\u0967.\u0967 \u092a\u093e\u0928\u0940 \u0915\u0940 \u0906\u092a\u0942\u0930\u094d\u0924\u093f"),
+    ("p", "\u0938\u0930\u094d\u0935\u0947\u0915\u094d\u0937\u0923 \u0926\u094b \u091c\u093f\u0932\u094b\u0902 \u092e\u0947\u0902 \u0915\u093f\u092f\u093e \u0917\u092f\u093e \u0925\u093e\u0964"),
+    ("h1", "\u0968. \u0928\u0924\u0940\u091c\u0947"),
+    ("h2", "\u0968.\u0967 \u0928\u0932\u0915\u0942\u092a"),
+    ("p", "\u0928\u0932\u0915\u0942\u092a \u092c\u093e\u0930-\u092c\u093e\u0930 \u0916\u0930\u093e\u092c \u0939\u094b\u0924\u0947 \u0939\u0948\u0902\u0964"),
+]
+
+
+def hindi_scan_nested(path: Path) -> None:
+    """A scan whose hierarchy is only visible in its section numbers.
+
+    Every heading is drawn at the same size, so no measurement can tell them
+    apart: "1." against "1.1" is the whole of the structure.
+    """
+    png = _hindi_image(NESTED_HINDI, "/tmp/_hindi_nested.jpg")
+    c = canvas.Canvas(str(path), pagesize=A4)
+    c.drawImage(png, 0, 0, width=A4[0], height=A4[1])
+    c.showPage()
+    c.save()
+
+
+def outlined_en(path: Path) -> None:
+    """A digital PDF that says what its structure is, in its own bookmarks.
+
+    No section numbers anywhere, so numbering cannot answer; the outline can.
+    """
+    c = canvas.Canvas(str(path), pagesize=A4)
+    W, H = A4
+    y = H - 25 * mm
+
+    def heading(text, size, key, level, gap=10 * mm):
+        nonlocal y
+        c.bookmarkPage(key)
+        c.addOutlineEntry(text, key, level=level, closed=False)
+        c.setFont("Helvetica-Bold", size)
+        c.drawString(20 * mm, y, text)
+        y -= gap
+
+    def para(text, size=11):
+        nonlocal y
+        c.setFont("Helvetica", size)
+        words, row = text.split(), ""
+        for w in words:
+            if c.stringWidth(row + " " + w, "Helvetica", size) > (W - 45 * mm):
+                c.drawString(20 * mm, y, row)
+                y -= 5.5 * mm
+                row = w
+            else:
+                row = (row + " " + w).strip()
+        if row:
+            c.drawString(20 * mm, y, row)
+        y -= 8 * mm
+
+    heading("Drinking Water in Two Districts", 24, "title", 0, 14 * mm)
+    heading("Introduction", 18, "intro", 0)
+    para("This note describes the household survey carried out in two districts.")
+    heading("Background", 14, "background", 1)
+    para("The district committees reported intermittent supply for most of the year.")
+    heading("Objectives", 14, "objectives", 1)
+    para("Measure the daily supply window and record the state of every hand pump.")
+    heading("Results", 18, "results", 0)
+    para("Two thirds of households received water for less than one hour a day.")
+    heading("Conclusion", 18, "conclusion", 0)
+    para("Repairs alone did not lengthen the supply window.")
+    c.showOutline()
+    c.showPage()
+    c.save()
+
+
 def main() -> int:
     FIX.mkdir(parents=True, exist_ok=True)
     structured_en(FIX / "structured_en.pdf")
     hindi_scan(FIX / "hindi_scan.pdf")
     hindi_legacy(FIX / "hindi_legacy.pdf")
     hindi_cleanup(FIX / "hindi_cleanup.pdf")
+    hindi_scan_nested(FIX / "hindi_scan_nested.pdf")
+    outlined_en(FIX / "outlined_en.pdf")
     for p in sorted(FIX.glob("*.pdf")):
         print(p.name, p.stat().st_size, "bytes")
     return 0

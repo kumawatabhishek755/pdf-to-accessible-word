@@ -45,9 +45,20 @@ def strip_bullet(text):
     return t.strip()
 
 
+_DEVANAGARI_DIGITS = str.maketrans(
+    "\u0966\u0967\u0968\u0969\u096a\u096b\u096c\u096d\u096e\u096f",
+    "0123456789")
+
+
 def numbering_depth(text):
-    """'1.' -> 1, '2.3' -> 2, '4.1.2' -> 3, else None."""
-    m = re.match(r"^\s*\(?(\d{1,3}(?:\.\d{1,3})*)[.)]?(?:\s|$)", text or "")
+    """'1.' -> 1, '2.3' -> 2, '4.1.2' -> 3, '२.१' -> 2, else None.
+
+    A Hindi book numbers its sections in Devanagari digits, so "\u0968. \u0928\u0924\u0940\u091c\u0947"
+    is a section and "\u0968.\u0967 ..." is a subsection.  Reading only ASCII digits left
+    every heading in a scanned Hindi book at the same level.
+    """
+    t = (text or "").translate(_DEVANAGARI_DIGITS)
+    m = re.match(r"^\s*\(?(\d{1,3}(?:\.\d{1,3})*)[.)]?(?:\s|$)", t)
     if not m:
         return None
     return min(3, m.group(1).count(".") + 1)

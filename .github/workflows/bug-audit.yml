@@ -1058,6 +1058,8 @@ jobs:
 
       - name: Publish the case log on a branch, where it can be read without a token
         if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
         # No continue-on-error: a run whose evidence never arrived must not look
         # green. That is how a stale branch got read as a fresh result once.
         #
@@ -1096,12 +1098,19 @@ jobs:
           git commit -m "bug audit case log for $env:LOCAL_LABEL from the Windows runner"
           if ($LASTEXITCODE -ne 0) { throw "git commit failed (exit $LASTEXITCODE), so there is nothing to publish" }
           git status --short | Out-String | Say
-          $push = (git push origin "HEAD:refs/heads/$branch" 2>&1 | Out-String)
-          $pushCode = $LASTEXITCODE
-          Say $push
-          if ($pushCode -ne 0) {
+          # The push's output and its exit code are taken separately.  In a
+          # pipeline the exit code that survives is the pipeline's, and the
+          # step then reports the wrong thing: a failed push looked like a
+          # success line followed by a failure nobody could explain.
+          # The run's own token, named explicitly, so a missing credential
+          # cannot masquerade as a rejected push.
+          $pushUrl = "https://x-access-token:$($env:GH_TOKEN)@github.com/$($env:GITHUB_REPOSITORY).git"
+          $out = git push $pushUrl "HEAD:refs/heads/$branch" 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { Say $_ }
+          if ($code -ne 0) {
             Say ("the remote this was pushed to: " + (git remote get-url origin))
-            throw "git push to $branch failed with exit code $pushCode; the message is in this step's summary"
+            throw ($out -join "`n")
           }
           Say "pushed to $branch"
           Say "The case log is on branch $branch, at docs/audit/cases.log"

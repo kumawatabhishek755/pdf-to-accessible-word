@@ -455,6 +455,102 @@ def test_the_save_deadline_grows_with_the_document():
     assert long <= 1800, long
 
 
+class _Page:
+    """Just enough of a reader page for the heading-level pass."""
+
+    source = "ocr"
+
+    def __init__(self, blocks):
+        self.blocks = blocks
+
+
+def _block(label, text, top, height=40.0):
+    return {"label": label, "text": text, "bbox": [0.0, float(top), 100.0, float(top + height)]}
+
+
+def test_section_numbers_are_read_in_devanagari_too():
+    from pdf_to_accessible_docx.util import numbering_depth
+
+    assert numbering_depth("\u0967. \u092a\u0930\u093f\u091a\u092f") == 1
+    assert numbering_depth("\u0968.\u0967 \u0928\u0932\u0915\u0942\u092a") == 2
+    assert numbering_depth("\u0969.\u0967.\u0968 x") == 3
+    assert numbering_depth("no number here") is None
+
+
+def test_numbering_gives_the_hierarchy_a_scan_cannot_show_any_other_way():
+    from pdf_to_accessible_docx.blocks import _levels_from_numbering
+
+    blocks = [(0, 0, "\u0967. \u092a\u0930\u093f\u091a\u092f", 40.0),
+              (0, 1, "\u0967.\u0967 \u092a\u093e\u0928\u0940", 40.0),
+              (0, 2, "\u0968. \u0928\u0924\u0940\u091c\u0947", 40.0)]
+    assert _levels_from_numbering(blocks) == [1, 2, 1]
+
+
+def test_one_numbering_depth_is_not_a_hierarchy():
+    from pdf_to_accessible_docx.blocks import _levels_from_numbering
+
+    blocks = [(0, 0, "1. Introduction", 40.0), (0, 1, "2. Results", 40.0)]
+    assert _levels_from_numbering(blocks) is None, "every heading at depth 1 is flat"
+
+
+def test_one_numbered_heading_does_not_restructure_the_document():
+    from pdf_to_accessible_docx.blocks import _levels_from_numbering
+
+    blocks = [(0, 0, "1. Introduction", 40.0),
+              (0, 1, "Background", 40.0),
+              (0, 2, "Objectives", 40.0),
+              (0, 3, "Scope", 40.0)]
+    assert _levels_from_numbering(blocks) is None, "one numbered heading is not a hierarchy"
+
+
+def test_two_numbered_depths_are_enough_and_leave_the_rest_to_be_filled():
+    from pdf_to_accessible_docx.blocks import _levels_from_numbering
+
+    blocks = [(0, 0, "1. Introduction", 40.0),
+              (0, 1, "Background", 40.0),
+              (0, 2, "1.1 Detail", 40.0)]
+    assert _levels_from_numbering(blocks) == [1, None, 2]
+
+
+def test_near_equal_sizes_count_as_one_level_and_clear_ones_do_not():
+    from pdf_to_accessible_docx.blocks import _cluster
+
+    assert _cluster([18.0, 17.8, 14.0, 13.9, 12.0], 0.04) == [18.0, 14.0, 12.0]
+    # 37.3 and 33.0 are within 12% of each other, so they are one level; the
+    # 44.8 heading is 17% above them and stays a level of its own.
+    assert _cluster([37.3, 44.8, 33.0], 0.12) == [44.8, 37.3]
+
+
+def test_the_pdf_outline_decides_the_levels_when_it_has_one():
+    from pdf_to_accessible_docx import blocks as blocks_mod
+
+    page = _Page([_block("Section-Header", "Introduction", 100),
+                  _block("Section-Header", "Background", 200),
+                  _block("Section-Header", "Results", 300)])
+    original = blocks_mod.pdf_outline
+    blocks_mod.pdf_outline = lambda _path: [("Introduction", 1), ("Background", 2),
+                                            ("Results", 1)]
+    try:
+        levels, _body, _sizes, _title, inferred, source = blocks_mod._heading_levels(
+            [page], "no-such-file.pdf", 200, False)
+    finally:
+        blocks_mod.pdf_outline = original
+    assert levels == {(0, 0): 1, (0, 1): 2, (0, 2): 1}, levels
+    assert inferred is True
+    assert source == "the PDF outline"
+
+
+def test_with_no_signal_at_all_the_headings_stay_flat_and_say_so():
+    from pdf_to_accessible_docx.blocks import _heading_levels
+
+    page = _Page([_block("Section-Header", "Introduction", 100, 40.0),
+                  _block("Section-Header", "Background", 200, 40.0)])
+    levels, _body, _sizes, _title, inferred, _source = _heading_levels(
+        [page], "no-such-file.pdf", 200, False)
+    assert levels == {(0, 0): 1, (0, 1): 1}, levels
+    assert inferred is False, "nothing was read, so the levels must not be claimed"
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

@@ -1,6 +1,6 @@
 # PDF to Accessible Word
 
-**Version 1.0.8** - a Windows app that turns a PDF into a Word file a screen reader can navigate: real headings, real tables, real lists.
+**Version 1.0.9** - a Windows app that turns a PDF into a Word file a screen reader can navigate: real headings, real tables, real lists.
 
 The app reads the PDF, works out its structure, and writes a `.docx` where the headings are Word's own `Heading 1` to `Heading 3` styles, the tables are real Word tables with the header row marked, and the lists are real Word lists. It runs on your own computer: no account, no cloud, nothing uploaded.
 
@@ -8,7 +8,7 @@ It is built for people who use a screen reader, and for anyone who needs a Word 
 
 ## Features
 
-- Headings become `Heading 1`, `Heading 2`, `Heading 3` paragraph styles, so the navigation pane and a screen reader's heading list both work.
+- Headings become `Heading 1`, `Heading 2`, `Heading 3` paragraph styles, so the navigation pane and a screen reader's heading list both work. The level comes from the document itself: its bookmarks, its section numbering, or its type sizes, and headings stay flat rather than inventing a hierarchy that is not there.
 - Tables become real Word tables, with the first row marked as a header row and a caption on the table.
 - Lists become real Word lists, numbered or bulleted, using Word's own numbering.
 - The document gets a title and a language, `hi-IN` by default and settable with `--lang`.
@@ -32,11 +32,11 @@ Two downloads. Pick one.
 
 **The installer**, which adds a Start menu entry:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.8/PDF-to-Accessible-Word-Setup-1.0.8.exe
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.9/PDF-to-Accessible-Word-Setup-1.0.9.exe
 
 **The portable zip**, which needs no installation:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.8/PDF-to-Accessible-Word-Portable-Windows.zip
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.9/PDF-to-Accessible-Word-Portable-Windows.zip
 
 All releases: https://github.com/saralhq/pdf-to-accessible-word/releases
 

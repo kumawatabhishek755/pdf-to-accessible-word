@@ -623,15 +623,15 @@ jobs:
           # "not published"; anything else stops the job rather than publishing.
           set -e
           repo="$GITHUB_REPOSITORY"
-          if gh api "repos/$repo/releases/tags/v1.0.8" > rel.json 2> err.txt; then
+          if gh api "repos/$repo/releases/tags/v1.0.9" > rel.json 2> err.txt; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "v1.0.8 is already published; this run leaves it as it is."
-            gh api "repos/$repo/releases/tags/v1.0.8" --jq '.assets[] | "\(.name) \(.size) bytes, updated \(.updated_at)"'
+            echo "v1.0.9 is already published; this run leaves it as it is."
+            gh api "repos/$repo/releases/tags/v1.0.9" --jq '.assets[] | "\(.name) \(.size) bytes, updated \(.updated_at)"'
           elif grep -q "Not Found" err.txt; then
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "v1.0.8 has not been published yet; this run publishes it."
+            echo "v1.0.9 has not been published yet; this run publishes it."
           else
-            echo "could not read the v1.0.8 release, so this run will not publish:"
+            echo "could not read the v1.0.9 release, so this run will not publish:"
             cat err.txt
             exit 1
           fi
@@ -639,31 +639,30 @@ jobs:
       - uses: softprops/action-gh-release@v2
         if: steps.published.outputs.exists == 'false'
         with:
-          tag_name: v1.0.8
-          name: PDF to Accessible Word 1.0.8
+          tag_name: v1.0.9
+          name: PDF to Accessible Word 1.0.9
           body: |
-            1.0.8 fixes two things.
+            1.0.9 gives the Word file a real heading hierarchy.
 
-            **Save audio no longer waits on a machine that cannot make sound.**
-            If Windows reports no audio output device, the app says so at once
-            instead of starting a render that blocks for minutes and then fails.
-            A render that does not finish within its deadline is abandoned, the
-            half-written file is removed, and the user is told in one sentence.
-            A long document gets a longer deadline: the deadline is there to
-            catch a call that will never return, not to hurry a long one.
+            Before this, every heading the reader found was written at the same
+            level. A screen reader's heading list was a flat list of equal items,
+            so a book could not be navigated. The level now comes from the
+            strongest thing the document itself offers, in this order: the PDF's
+            own bookmarks; the depth of its section numbering ("1." against
+            "1.1", in ASCII or Devanagari digits); the font size of a digital
+            PDF; the measured line height of a scan. When none of them gives a
+            hierarchy, the headings stay flat rather than inventing one, and the
+            result says so.
 
-            **A PDF with no headings is no longer told it has no text layer.**
-            The result used to read "No headings found ... Heading levels could
-            not be read from this PDF (it has no text layer to compare sizes
-            with)". A PDF with a perfectly good text layer and no headings got
-            that sentence, which contradicted itself and was false. The sentence
-            now appears only when the document really has headings and their
-            levels had to be guessed, and it says there were no font sizes to
-            compare them with.
+            Two smaller things. The first-run model prompt now says the download
+            cannot be interrupted once it starts, so the choice is informed
+            before 89 MB is spent on metered data. And a build no longer writes
+            evidence branches into the repository on every push; that evidence
+            is kept with the run.
 
             **Two downloads, pick one**
 
-            * `PDF-to-Accessible-Word-Setup-1.0.8.exe` - the installer. Start
+            * `PDF-to-Accessible-Word-Setup-1.0.9.exe` - the installer. Start
               menu entry, and it keeps your settings in your own user folder.
             * `PDF-to-Accessible-Word-Portable-Windows.zip` - no installation.
               Unzip it anywhere and run the exe inside. Everything, including

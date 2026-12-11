@@ -65,6 +65,38 @@ def open_problem(pdf_path):
     return None
 
 
+def pdf_outline(pdf_path):
+    """[(title, level)] from the PDF's own bookmarks, or [] when it has none.
+
+    The outline is the document's own statement of its structure, so where it
+    exists it beats anything measured or counted.  Levels are clamped to 1-3,
+    which is what the app writes.
+    """
+    try:
+        import pypdfium2 as pdfium
+
+        doc = pdfium.PdfDocument(str(pdf_path))
+    except Exception:
+        return []
+    try:
+        entries = []
+        for bookmark in doc.get_toc():
+            try:
+                title = (bookmark.get_title() or "").strip()
+                # pypdfium2 counts outline levels from zero; the app writes
+                # Heading 1-3, so the top level of the outline is level 1 here.
+                level = int(bookmark.level) + 1
+            except Exception:
+                continue
+            if title:
+                entries.append((title, max(1, min(3, level))))
+        return entries
+    except Exception:
+        return []
+    finally:
+        doc.close()
+
+
 def pdf_page_lines(pdf_path, page_index):
     """Return (lines, page_height_pt) for one page's text layer.
 

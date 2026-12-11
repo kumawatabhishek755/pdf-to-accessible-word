@@ -18,8 +18,8 @@ import html as htmlmod
 import re
 from dataclasses import dataclass, field
 
-from .textlayer import pdf_page_lines, size_for_block
-from .util import clean_inline, has_marker, numbering_depth, strip_bullet
+from .textlayer import pdf_outline, pdf_page_lines, size_for_block
+from .util import clean_inline, has_marker, norm, numbering_depth, strip_bullet
 
 SKIP_LABELS = {"Page-Header", "Page-Footer"}
 
@@ -114,22 +114,103 @@ class ElementSet:
     # How many page headers and footers were dropped, so the result can say so
     # instead of losing them silently.
     furniture_dropped: int = 0
-    # False when the heading levels are a guess: a scan has no font sizes to
-    # rank headings by, so the result must not imply a structure it invented.
+    # False when the heading levels are a guess: nothing in the document gave a
+    # hierarchy, so the result must not imply a structure it invented.
     heading_levels_inferred: bool = True
+    # Which signal decided the levels, for the report and for --verbose.
+    heading_level_source: str = ""
 
     @property
     def levels(self):
         return sorted({lv for lv, _ in self.headings_seen})
 
 
-def _heading_levels(pages, pdf_path, dpi, verbose):
-    """Decide H1/H2/H3 for every Section-Header block.
+def _block_line_height(block):
+    """One line's height in points, from the box the reader drew around it.
 
-    Indra says "this is a heading" but not which level.  Font size from the PDF
-    text layer is the strongest signal; numbering depth ("1." vs "1.1") is the
-    fallback on scans, and the document's own numbering is used to learn what
-    each depth means before it is applied.
+    A scan has no font sizes at all, so the height of the line is what there is
+    to rank headings by.  A block of several lines is divided by its line count,
+    so it can be compared with a one-line heading.
+    """
+    bbox = block.get("bbox")
+    if not bbox or len(bbox) < 4:
+        return None
+    try:
+        height = abs(float(bbox[3]) - float(bbox[1]))
+    except (TypeError, ValueError):
+        return None
+    if height <= 0:
+        return None
+    lines = max(1, (block.get("text") or "").count("\n") + 1)
+    return height / lines
+
+
+def _cluster(values, tolerance):
+    """Distinct sizes, biggest first, with near-equal ones counted as one.
+
+    Font sizes from a text layer are exact, so 4% is enough to tell two levels
+    apart.  Measured line heights are not: the same heading can measure 37 and
+    33 on the same page, and a tighter rule would invent a level out of that.
+    """
+    merged = []
+    for value in sorted({round(v, 1) for v in values if v}, reverse=True):
+        if merged and abs(merged[-1] - value) / max(merged[-1], 0.1) <= tolerance:
+            continue
+        merged.append(value)
+    return merged
+
+
+def _levels_from_outline(pdf_path, header_blocks):
+    """Levels from the PDF's own bookmarks, when it has an outline that matches.
+
+    Nothing is guessed here: the document says what its structure is.  It is
+    only used when it actually covers the headings, at least 40% of them and at
+    least two, so one stray bookmark cannot restructure a whole document.
+    """
+    entries = pdf_outline(pdf_path)
+    if not entries:
+        return None
+    by_title = {}
+    for title, level in entries:
+        by_title.setdefault(norm(clean_inline(title)), level)
+    levels = [by_title.get(norm(clean_inline(text))) for _p, _b, text, _s in header_blocks]
+    matched = sum(1 for lv in levels if lv)
+    if matched < 2 or matched < 0.4 * len(header_blocks):
+        return None
+    return levels
+
+
+def _levels_from_numbering(header_blocks):
+    """Levels from the document's own section numbers.
+
+    "1." is one level, "1.1" two, "2.2.1" three, in ASCII or Devanagari digits.
+    The shallowest depth the document uses becomes level 1, so a book whose
+    sections start at "3." is not three levels deep.  This is structure, not a
+    keyword rule: no word is ever looked at, only the number in front of it.
+    """
+    depths = [numbering_depth(text) for _p, _b, text, _s in header_blocks]
+    distinct = {d for d in depths if d}
+    numbered = sum(1 for d in depths if d)
+    if len(distinct) < 2 or numbered < max(2, int(0.5 * len(header_blocks))):
+        return None
+    base = min(distinct)
+    return [min(3, d - base + 1) if d else None for d in depths]
+
+
+def _heading_levels(pages, pdf_path, dpi, verbose):
+    """Decide H1/H2/H3 for every Section-Header block, and say how it decided.
+
+    Indra says "this is a heading" but not which level, so the level comes from
+    the strongest source the document offers, in this order:
+
+    1. the PDF's own outline (bookmarks), which is the document's own statement;
+    2. the depth of its section numbering ("1." against "1.1");
+    3. the font size, from the text layer of a digital PDF;
+    4. the measured line height, which is all a scan has.
+
+    When none of them gives a hierarchy, every heading stays level 1 rather than
+    inventing one, and `heading_levels_inferred` is False so the result can say
+    so.
     """
     all_sizes = collections.Counter()
     for pno, page in enumerate(pages):
@@ -140,7 +221,22 @@ def _heading_levels(pages, pdf_path, dpi, verbose):
             pass
     body_size_guess = all_sizes.most_common(1)[0][0] if all_sizes else None
 
-    header_blocks = []  # (page_no, block_no, text, size_or_None)
+    # What ordinary body text measures, for a scan with no font sizes at all:
+    # a heading stands out by being taller than this.
+    body_heights = []
+    for page in pages:
+        for block in page.blocks:
+            if block["label"] in ("Text", "List-Group") and len(block.get("text") or "") >= 20:
+                height = _block_line_height(block)
+                if height:
+                    body_heights.append(height)
+    body_height_guess = None
+    if body_heights:
+        body_heights.sort()
+        body_height_guess = body_heights[len(body_heights) // 2]
+
+    header_blocks = []  # (page_no, block_no, text, size_or_measured_height)
+    measured_is_size = False
     for pno, page in enumerate(pages):
         try:
             lines, page_h = pdf_page_lines(pdf_path, pno)
@@ -150,73 +246,96 @@ def _heading_levels(pages, pdf_path, dpi, verbose):
             label = block["label"]
             size = (size_for_block(block["text"], lines, block.get("bbox"), page_h, dpi)
                     if lines else None)
-            if (label == "List-Group" and lines and size and body_size_guess
-                    and size > body_size_guess * 1.05):
-                # Indra sometimes labels a real heading as a list line when the
-                # text layer mangles it.  Bigger than body text = heading.
+            if size:
+                measured_is_size = True
+            else:
+                size = _block_line_height(block)
+            if label == "List-Group" and size:
+                # Indra sometimes labels a real heading as a list line.  A single
+                # line set larger than body text is a heading: by font size on a
+                # digital page, by measured height on a scan.  Nothing here looks
+                # at the words, only at how big they are.
                 text = block["text"].strip()
-                if "\n" not in text and not re.match(r"^\s*[\u2022\uf0b7\-*\d]", text):
+                taller = ((lines and body_size_guess and size > body_size_guess * 1.05)
+                          or (not lines and body_height_guess
+                              and size > body_height_guess * 1.10))
+                if taller and "\n" not in text and not re.match(r"^\s*[\u2022\uf0b7\-*]", text):
                     label = "Section-Header"
             if label == "Section-Header":
                 header_blocks.append((pno, bno, block["text"], size))
 
-    distinct = sorted({round(h[3], 1) for h in header_blocks if h[3]}, reverse=True)
-    merged = []
-    for size in distinct:
-        if merged and abs(merged[-1] - size) / max(merged[-1], 0.1) <= 0.04:
-            continue
-        merged.append(size)
+    tolerance = 0.04 if measured_is_size else 0.12
+
+    def same(a, b, tol=None):
+        if measured_is_size:
+            return abs(a - b) <= 0.5
+        return abs(a - b) <= (tol if tol is not None else 0.06) * max(a, b)
 
     # A document title is one line, set much larger than any heading, at the top
     # of page 1.  Letting it eat Heading 1 would push every real section down a
     # level, so it becomes the Word "Title" style and the sections keep theirs.
+    #
+    # The title test uses a tight clustering even on a scan: measured heights of
+    # Devanagari headings drift by a few percent with the matras on the line, so
+    # the loose tolerance used for ranking would swallow a real title.
+    tight = _cluster([h[3] for h in header_blocks], 0.04)
     title_key = None
-    if len(merged) >= 2 and merged[0] >= merged[1] * 1.3:
-        top = [h for h in header_blocks if h[3] and abs(h[3] - merged[0]) <= 0.5]
+    if len(tight) >= 2 and tight[0] >= tight[1] * 1.3:
+        top = [h for h in header_blocks if h[3] and same(h[3], tight[0], 0.02)]
         if len(top) == 1 and top[0][0] == 0 and top[0][1] == header_blocks[0][1]:
             title_key = (top[0][0], top[0][1])
-            merged = merged[1:]
 
-    level_by_size = {size: min(3, i + 1) for i, size in enumerate(merged)}
+    ranked = [h[3] for h in header_blocks
+              if not (title_key and (h[0], h[1]) == title_key)]
+    merged = _cluster(ranked, tolerance)
 
-    def level_for(size):
-        if size is None or not merged:
-            return None
-        nearest = min(merged, key=lambda s: abs(s - size))
-        return level_by_size[nearest]
+    size_levels = None
+    if len(merged) >= 2:
+        level_by_size = {size: min(3, i + 1) for i, size in enumerate(merged)}
 
-    default_level = collections.Counter(
-        lv for lv in (level_for(h[3]) for h in header_blocks) if lv
-    ).most_common(1)
-    default_level = default_level[0][0] if default_level else 1
+        def level_for(size):
+            if size is None:
+                return None
+            nearest = min(merged, key=lambda s: abs(s - size))
+            return level_by_size[nearest]
 
-    depth_votes = collections.defaultdict(collections.Counter)
-    for _p, _b, text, size in header_blocks:
-        lv, depth = level_for(size), numbering_depth(text)
-        if lv and depth:
-            depth_votes[depth][lv] += 1
-    depth_level = {d: c.most_common(1)[0][0] for d, c in depth_votes.items()}
+        size_levels = [None if (title_key and (h[0], h[1]) == title_key) else level_for(h[3])
+                       for h in header_blocks]
+
+    chosen, source = None, "nothing to go on"
+    for name, levels in (
+            ("the PDF outline", _levels_from_outline(pdf_path, header_blocks)),
+            ("section numbering", _levels_from_numbering(header_blocks)),
+            ("font size" if measured_is_size else "line height", size_levels)):
+        if levels and any(lv for lv in levels):
+            chosen, source = levels, name
+            break
 
     levels = {}
-    for pno, bno, text, size in header_blocks:
+    previous = 1
+    for i, (pno, bno, text, size) in enumerate(header_blocks):
         if title_key and (pno, bno) == title_key:
             continue
-        lv = level_for(size)
+        lv = chosen[i] if chosen else None
+        if lv is None and size_levels:
+            lv = size_levels[i]
         if lv is None:
-            depth = numbering_depth(text)
-            lv = depth_level.get(depth) or (min(3, depth) if depth else None) or default_level
+            lv = previous
+        lv = max(1, min(3, lv))
         levels[(pno, bno)] = lv
+        previous = lv
         if verbose:
-            print("  heading p%d size=%s level=%d :: %s"
-                  % (pno + 1, size, lv, clean_inline(text)[:60]))
-    return levels, body_size_guess, merged, title_key
+            print("  heading p%d size=%s level=%d from %s :: %s"
+                  % (pno + 1, size, lv, source, clean_inline(text)[:60]))
+    return levels, body_size_guess, merged, title_key, bool(chosen), source
 
 
 def build_elements(pages, pdf_path, *, dpi=200, keep_furniture=False, verbose=False):
-    levels, body_size, sizes, title_key = _heading_levels(pages, pdf_path, dpi, verbose)
+    levels, body_size, sizes, title_key, inferred, source = _heading_levels(
+        pages, pdf_path, dpi, verbose)
 
     out = ElementSet(body_size=body_size, heading_sizes=sizes,
-                     heading_levels_inferred=bool(sizes))
+                     heading_levels_inferred=inferred, heading_level_source=source)
     for pno, page in enumerate(pages):
         if getattr(page, "source", "") == "error":
             # Indra could not read this page at all.  Saying nothing would leave
@@ -254,7 +373,10 @@ def build_elements(pages, pdf_path, *, dpi=200, keep_furniture=False, verbose=Fa
                 continue
             raw_lines = [clean_inline(l) for l in text.split("\n") if l.strip()]
 
-            if label == "Section-Header":
+            # A block the level pass promoted from List-Group to a heading is a
+            # heading here too, or it would be given a level and then written
+            # out as a list item.
+            if label == "Section-Header" or (pno, bno) in levels:
                 flush_list()
                 clean = clean_inline(text.replace("\n", " "))
                 if not clean:
