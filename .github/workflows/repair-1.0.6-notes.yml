@@ -6,6 +6,11 @@ name: repair the 1.0.6 release notes
 # advertised a download that was not there.  1.0.7 fixes the cause and carries
 # both files.  This job corrects the 1.0.6 page once; after that it finds the
 # installer absent and does nothing.
+#
+# The first attempt at this did nothing and still reported success: the job has
+# no checkout, so `gh release view v1.0.6` could not work out which repository
+# it was in, failed, and the "not published" guard swallowed it.  Every gh call
+# now names the repository, and a failure that is not a 404 fails the job.
 on:
   push:
     branches: [main]
@@ -22,15 +27,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
-          if ! gh release view v1.0.6 >/dev/null 2>&1; then
+          repo="$GITHUB_REPOSITORY"
+          if gh api "repos/$repo/releases/tags/v1.0.6" > rel.json 2> err.txt; then
+            echo "v1.0.6 is published"
+          elif grep -q "Not Found" err.txt; then
             echo "v1.0.6 is not published; nothing to repair"
             exit 0
+          else
+            echo "could not read the v1.0.6 release:"
+            cat err.txt
+            exit 1
           fi
-          if gh release view v1.0.6 --json assets --jq '.assets[].name' | grep -q 'Setup-1.0.6.exe'; then
+          if jq -r '.assets[].name' rel.json | grep -q 'Setup-1.0.6.exe'; then
             echo "the 1.0.6 installer is attached; nothing to repair"
             exit 0
           fi
-          gh release view v1.0.6 --json body --jq .body > old.md
+          jq -r '.body' rel.json > old.md
           python3 - <<'PY'
           import pathlib
           import sys
@@ -50,5 +62,6 @@ jobs:
           pathlib.Path('new.md').write_text(s[:start] + note + s[keep:], encoding='utf-8')
           print('notes rewritten')
           PY
-          gh release edit v1.0.6 --notes-file new.md
-          echo "1.0.6 notes corrected"
+          gh release edit v1.0.6 --repo "$repo" --notes-file new.md
+          echo "1.0.6 notes corrected; what the page now says:"
+          gh api "repos/$repo/releases/tags/v1.0.6" | jq -r '.body' | sed -n '/Windows app that turns/,/Unsigned/p'
