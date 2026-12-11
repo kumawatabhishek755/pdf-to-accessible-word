@@ -25,8 +25,13 @@ on:
         required: false
         default: "v1.0.2"
 
+# This job writes nothing to the app. The one write it needs is its own evidence:
+# the case log is committed to a ci-bug-audit branch, the same way the app's own
+# CI publishes its UI Automation and portable-copy evidence, because a run's log
+# cannot be downloaded without a token. Drop the last step and contents: read
+# below if that write is not wanted.
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: bug-audit
@@ -44,6 +49,8 @@ jobs:
       ASSET_BYTES: ${{ inputs.asset_bytes }}
       FIXTURES_REF: ${{ inputs.fixtures_ref }}
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -821,6 +828,33 @@ jobs:
         run: |
           python C:\tmp\audit\driver.py 2>&1 | Tee-Object -FilePath C:\tmp\audit\cases.log
           Write-Host "driver exit code: $LASTEXITCODE"
+          # The step summary is readable from the run page with no token, so the
+          # case log goes there too, capped so it cannot overflow the limit.
+          $log = Get-Content C:\tmp\audit\cases.log -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+          if ($log) {
+            $head = if ($log.Length -gt 900000) { $log.Substring(0, 900000) + "`n`n[the rest is on the ci-bug-audit branch]" } else { $log }
+            "## bug audit cases`n`n``````n$head`n``````" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
+      - name: Publish the case log on a branch, where it can be read without a token
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          git config --global --add safe.directory (Get-Location).Path
+          git config user.name "bug audit"
+          git config user.email "audit@users.noreply.github.com"
+          git checkout -B ci-bug-audit
+          New-Item -ItemType Directory -Force -Path docs/audit | Out-Null
+          Copy-Item C:\tmp\audit\cases.log docs\audit\ -Force -ErrorAction Continue
+          Copy-Item C:\tmp\audit\trace\*.txt docs\audit\ -Force -ErrorAction Continue
+          Copy-Item C:\tmp\audit\shots\*.png docs\audit\ -Force -ErrorAction Continue
+          Get-ChildItem docs/audit | Select-Object Name, Length
+          git add -A docs/audit
+          git commit -m "bug audit case log from the Windows runner"
+          git push --force origin ci-bug-audit
+          "push exit: $LASTEXITCODE"
 
       - name: Anything the driver left running
         if: always()
