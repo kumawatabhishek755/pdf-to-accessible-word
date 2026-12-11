@@ -191,8 +191,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path C:\tmp\gui | Out-Null
           Copy-Item tests\fixtures\structured_en.pdf C:\tmp\gui\input.pdf -Force
-          $exe = "dist\PDF to Accessible Word\PDF to Accessible Word.exe"
-          python tools\gui_smoke_test.py --exe $exe --pdf C:\tmp\gui\input.pdf --out C:\tmp\gui *> C:\tmp\gui\console.txt
+          # Where the artifact unpacked is up to the artifact, not to us: find
+          # the exe wherever it landed.
+          $found = Get-ChildItem dist -Recurse -Filter "PDF to Accessible Word.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $found) { "the exe did not arrive" | Tee-Object C:\tmp\gui\console.txt; exit 1 }
+          Write-Host "exe: $($found.FullName)"
+          python tools\gui_smoke_test.py --exe $found.FullName --pdf C:\tmp\gui\input.pdf --out C:\tmp\gui *> C:\tmp\gui\console.txt
           "exit code: $LASTEXITCODE" | Out-File C:\tmp\gui\console.txt -Append -Encoding UTF8
           Get-Content C:\tmp\gui\console.txt -Encoding UTF8
 
@@ -414,8 +418,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path shots | Out-Null
-          $exe = "dist\PDF to Accessible Word\PDF to Accessible Word.exe"
-          if (-not (Test-Path $exe)) { throw "the app folder did not arrive" }
+          $found = Get-ChildItem dist -Recurse -Filter "PDF to Accessible Word.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $found) { throw "the app exe did not arrive" }
+          $exe = $found.FullName
           Write-Host "exe: $exe"
           function Run-Bounded($arguments, $label, $seconds) {
             $proc = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru
