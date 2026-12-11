@@ -559,7 +559,26 @@ jobs:
       - name: Show what will be published
         run: ls -l dist
 
+      - name: Has this version been published already?
+        id: published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A version is published once.  Replacing the files of a release that
+          # already went out puts a fixed build and a broken one under the same
+          # name, and nobody holding the file can tell which they have - which
+          # is exactly what happened with 1.0.1.  A change to the app needs a new
+          # version, not a new upload.
+          if gh release view v1.0.2 >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "v1.0.2 is already published; this run leaves it as it is."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "v1.0.2 has not been published yet; this run publishes it."
+          fi
+
       - uses: softprops/action-gh-release@v2
+        if: steps.published.outputs.exists == 'false'
         with:
           tag_name: v1.0.2
           name: PDF to Accessible Word 1.0.2
