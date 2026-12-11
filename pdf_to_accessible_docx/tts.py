@@ -44,8 +44,81 @@ NO_HINDI_VOICE_TEXT = (
 SPEECH_NO_AUDIO = 0x8004503A
 
 
+class SpeechError(RuntimeError):
+    """A speech failure that already carries the sentence to show the user."""
+
+
+NO_AUDIO_DEVICE_TEXT = (
+    "This computer reports no audio output device, so Windows speech cannot make "
+    "the audio file. Plug in headphones or a speaker, or set one as the default "
+    "playback device, then try again. The Word file itself is fine.")
+
+
+def audio_output_devices():
+    """How many audio output devices Windows reports.
+
+    None means this is not Windows, or the count could not be read; in that case
+    the caller tries anyway rather than refusing on a guess.
+    """
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+
+        return int(ctypes.windll.winmm.waveOutGetNumDevs())
+    except Exception:
+        return None
+
+
+def save_deadline(text):
+    """How long a WAV render may run before it is abandoned, in seconds.
+
+    Rendering is faster than real time, but a long document still takes minutes,
+    so this is generous on purpose: it is here to catch a call that will never
+    come back, not to hurry a long one.  A machine with no audio device used to
+    sit here for three minutes before anything was said.
+    """
+    return min(1800, 120 + len(text) // 500)
+
+
+def run_with_deadline(work, seconds, path=None):
+    """Run work() on a thread, give up on it after `seconds`, and clean up.
+
+    A SAPI call that has blocked cannot be cancelled from outside, so the honest
+    thing is to stop waiting on it: the user hears at the deadline rather than
+    whenever the engine decides to return, and a half-written file is removed so
+    it cannot pass for a finished one.
+    """
+    outcome = {}
+
+    def runner():
+        try:
+            work()
+        except BaseException as exc:  # noqa: BLE001 - reported to the caller
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=runner, name="save-wav", daemon=True)
+    worker.start()
+    worker.join(seconds)
+    if worker.is_alive():
+        if path is not None:
+            try:
+                Path(path).unlink(missing_ok=True)
+            except Exception:
+                pass
+        raise SpeechError(
+            "Windows speech did not finish the audio file within %d seconds, so "
+            "the attempt was abandoned and any half-written file was removed. "
+            "This computer may have no working audio output. The Word file "
+            "itself is fine." % int(seconds))
+    if "error" in outcome:
+        raise outcome["error"]
+
+
 def speech_error(exc):
     """A sentence for a speech failure, never a COM tuple."""
+    if isinstance(exc, SpeechError):
+        return str(exc)
     code = exc[0] if isinstance(exc, tuple) and exc else getattr(exc, "hresult", None)
     if isinstance(code, int) and (code & 0xFFFFFFFF) == SPEECH_NO_AUDIO:
         return ("Windows speech has no audio device to write to. Plug in headphones "
@@ -170,13 +243,28 @@ class SapiSpeaker(Speaker):
         self._voice.Speak("", 3)
 
     def save_wav(self, text: str, path) -> None:
-        """Write the text to a WAV file.
+        """Write the text to a WAV file, and never wait on it for ever.
 
-        This runs on a worker thread, and a COM object belongs to the thread
-        that made it: the voice created on the window thread cannot be used
-        here, and SAPI would fail with "CoInitialize has not been called" and
-        leave no file at all.  So the thread makes its own objects and releases
-        COM when it is done.
+        Two things happen before the engine is asked to speak.  First, a machine
+        that reports no audio output device is refused straight away with a
+        sentence, instead of being left to block for minutes on a call that
+        cannot succeed.  Second, the render runs under a deadline: when it
+        passes, the attempt is abandoned and the half-written file is removed,
+        so the user hears the truth at once rather than whenever the engine
+        decides to return.
+        """
+        if audio_output_devices() == 0:
+            raise SpeechError(NO_AUDIO_DEVICE_TEXT)
+        run_with_deadline(lambda: self._write_wav(text, path),
+                          save_deadline(text), path)
+
+    def _write_wav(self, text: str, path) -> None:
+        """The render itself, on its own thread.
+
+        A COM object belongs to the thread that made it: the voice created on
+        the window thread cannot be used here, and SAPI would fail with
+        "CoInitialize has not been called" and leave no file at all.  So this
+        thread makes its own objects and releases COM when it is done.
         """
         import comtypes
         import comtypes.client

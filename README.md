@@ -1,6 +1,6 @@
 # PDF to Accessible Word
 
-**Version 1.0.7** - a Windows app that turns a PDF into a Word file a screen reader can navigate: real headings, real tables, real lists.
+**Version 1.0.8** - a Windows app that turns a PDF into a Word file a screen reader can navigate: real headings, real tables, real lists.
 
 The app reads the PDF, works out its structure, and writes a `.docx` where the headings are Word's own `Heading 1` to `Heading 3` styles, the tables are real Word tables with the header row marked, and the lists are real Word lists. It runs on your own computer: no account, no cloud, nothing uploaded.
 
@@ -32,11 +32,11 @@ Two downloads. Pick one.
 
 **The installer**, which adds a Start menu entry:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.7/PDF-to-Accessible-Word-Setup-1.0.7.exe
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.8/PDF-to-Accessible-Word-Setup-1.0.8.exe
 
 **The portable zip**, which needs no installation:
 
-    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.7/PDF-to-Accessible-Word-Portable-Windows.zip
+    https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.8/PDF-to-Accessible-Word-Portable-Windows.zip
 
 All releases: https://github.com/saralhq/pdf-to-accessible-word/releases
 

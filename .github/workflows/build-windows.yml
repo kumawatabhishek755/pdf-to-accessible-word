@@ -610,15 +610,15 @@ jobs:
           # "not published"; anything else stops the job rather than publishing.
           set -e
           repo="$GITHUB_REPOSITORY"
-          if gh api "repos/$repo/releases/tags/v1.0.7" > rel.json 2> err.txt; then
+          if gh api "repos/$repo/releases/tags/v1.0.8" > rel.json 2> err.txt; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "v1.0.7 is already published; this run leaves it as it is."
-            gh api "repos/$repo/releases/tags/v1.0.7" --jq '.assets[] | "\(.name) \(.size) bytes, updated \(.updated_at)"'
+            echo "v1.0.8 is already published; this run leaves it as it is."
+            gh api "repos/$repo/releases/tags/v1.0.8" --jq '.assets[] | "\(.name) \(.size) bytes, updated \(.updated_at)"'
           elif grep -q "Not Found" err.txt; then
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "v1.0.7 has not been published yet; this run publishes it."
+            echo "v1.0.8 has not been published yet; this run publishes it."
           else
-            echo "could not read the v1.0.7 release, so this run will not publish:"
+            echo "could not read the v1.0.8 release, so this run will not publish:"
             cat err.txt
             exit 1
           fi
@@ -626,19 +626,31 @@ jobs:
       - uses: softprops/action-gh-release@v2
         if: steps.published.outputs.exists == 'false'
         with:
-          tag_name: v1.0.7
-          name: PDF to Accessible Word 1.0.7
+          tag_name: v1.0.8
+          name: PDF to Accessible Word 1.0.8
           body: |
-            1.0.7 changes no code. The README is written in English only now, in
-            the shape an open-source project's README usually takes, so the first
-            screen tells a stranger what the app is, what it needs and how to run
-            it. Hindi support is unchanged: Hindi PDFs convert as before, the
-            app's own screens are still in Hindi and English, and Listen still
-            says plainly when Windows has no Hindi voice.
+            1.0.8 fixes two things.
+
+            **Save audio no longer waits on a machine that cannot make sound.**
+            If Windows reports no audio output device, the app says so at once
+            instead of starting a render that blocks for minutes and then fails.
+            A render that does not finish within its deadline is abandoned, the
+            half-written file is removed, and the user is told in one sentence.
+            A long document gets a longer deadline: the deadline is there to
+            catch a call that will never return, not to hurry a long one.
+
+            **A PDF with no headings is no longer told it has no text layer.**
+            The result used to read "No headings found ... Heading levels could
+            not be read from this PDF (it has no text layer to compare sizes
+            with)". A PDF with a perfectly good text layer and no headings got
+            that sentence, which contradicted itself and was false. The sentence
+            now appears only when the document really has headings and their
+            levels had to be guessed, and it says there were no font sizes to
+            compare them with.
 
             **Two downloads, pick one**
 
-            * `PDF-to-Accessible-Word-Setup-1.0.7.exe` - the installer. Start
+            * `PDF-to-Accessible-Word-Setup-1.0.8.exe` - the installer. Start
               menu entry, and it keeps your settings in your own user folder.
             * `PDF-to-Accessible-Word-Portable-Windows.zip` - no installation.
               Unzip it anywhere and run the exe inside. Everything, including

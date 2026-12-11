@@ -61,8 +61,17 @@ def big(control, points=12, height=46):
     return control
 
 
-def write_audio(speaker, text, target, report, seconds=90):
-    """Write the audio file, and answer even if Windows speech blocks."""
+def write_audio(speaker, text, target, report, seconds=None):
+    """Write the audio file, and answer even if Windows speech blocks.
+
+    The engine gives up on its own at tts.save_deadline(text), so this outer
+    bound only covers an engine that never comes back at all.  It has to be
+    longer than the inner deadline, or the user is told "still writing" while
+    the engine is still inside its own time.
+    """
+    if seconds is None:
+        seconds = tts.save_deadline(text) + 30
+
     def start(done):
         try:
             speaker.save_wav(text, target)

@@ -64,9 +64,13 @@ class ConvertResult:
                         "is" if len(failed) == 1 else "are",
                         "it" if len(failed) == 1 else "they",
                         ", ".join(str(item.get("page")) for item in failed)))
-        if not r.get("heading_levels_inferred", True):
-            text += (" Heading levels could not be read from this PDF (it has no text "
-                     "layer to compare sizes with), so every heading is level 1.")
+        # Only a document that has headings can have heading levels that were
+        # guessed.  A PDF with a text layer and no headings at all used to be
+        # told it had no text layer, which was both self-contradictory and false.
+        if (r.get("headings") or {}) and not r.get("heading_levels_inferred", True):
+            text += (" Heading levels could not be read from this PDF (there were no "
+                     "font sizes to compare the headings with), so every heading is "
+                     "level 1.")
         dropped = r.get("furniture_dropped") or 0
         if dropped:
             text += (" %d page header or footer block%s left out; turn on Keep page "

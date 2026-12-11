@@ -327,8 +327,26 @@ def test_a_page_the_reader_could_not_read_is_marked_and_counted():
 
 def test_the_result_says_when_heading_levels_were_a_guess():
     result = ConvertResult(output_path=Path("/x/a.docx"), pages=1, title="t",
-                           report={"heading_levels_inferred": False, "language": "hi-IN"})
-    assert "every heading is level 1" in result.summary(), result.summary()
+                           report={"headings": {1: 3}, "heading_levels_inferred": False,
+                                   "language": "hi-IN"})
+    said = result.summary()
+    assert "every heading is level 1" in said, said
+    assert "no font sizes to compare" in said, said
+    assert "text layer" not in said, said
+
+
+def test_a_pdf_with_no_headings_is_not_told_it_has_no_text_layer():
+    # A PDF with a perfectly good text layer but no headings reported "No
+    # headings found ... it has no text layer to compare sizes with": the
+    # sentence contradicted itself and the reason was false.
+    result = ConvertResult(output_path=Path("/x/a.docx"), pages=2, title="t",
+                           report={"headings": {}, "heading_levels_inferred": False,
+                                   "language": "en-US"})
+    said = result.summary()
+    assert "No headings found" in said, said
+    assert "text layer" not in said, said
+    assert "could not be read" not in said, said
+    assert "level 1" not in said, said
 
 
 def test_a_model_folder_is_only_usable_when_it_is_complete():
@@ -382,6 +400,59 @@ def test_settings_are_written_atomically():
     written = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
     assert written["lang"] == "detect"
     assert not (folder / "settings.json.tmp").exists(), "the temporary file was left behind"
+
+
+def test_save_wav_refuses_a_machine_with_no_audio_device():
+    from pdf_to_accessible_docx import tts
+
+    speaker = tts.SapiSpeaker.__new__(tts.SapiSpeaker)  # no COM, no Windows needed
+    original = tts.audio_output_devices
+    tts.audio_output_devices = lambda: 0
+    try:
+        try:
+            speaker.save_wav("hello", Path("/tmp/never-written.wav"))
+        except tts.SpeechError as exc:
+            assert "no audio output device" in str(exc), str(exc)
+            assert "Word file itself is fine" in str(exc), str(exc)
+        else:
+            raise AssertionError("a machine with no device must be refused at once")
+    finally:
+        tts.audio_output_devices = original
+
+
+def test_a_render_that_never_finishes_is_abandoned_and_cleaned_up():
+    import time
+
+    from pdf_to_accessible_docx import tts
+
+    folder = _tmp()
+    target = folder / "half.wav"
+    target.write_bytes(b"half a file")
+    started = time.time()
+    try:
+        tts.run_with_deadline(lambda: time.sleep(30), 0.2, target)
+    except tts.SpeechError as exc:
+        assert "did not finish" in str(exc), str(exc)
+    else:
+        raise AssertionError("a call that never returns must be abandoned")
+    assert time.time() - started < 5, "the deadline did not fire promptly"
+    assert not target.exists(), "a half-written file was left behind"
+
+
+def test_a_speech_error_keeps_its_own_sentence():
+    from pdf_to_accessible_docx import tts
+
+    assert tts.speech_error(tts.SpeechError("no device here")) == "no device here"
+
+
+def test_the_save_deadline_grows_with_the_document():
+    from pdf_to_accessible_docx import tts
+
+    short = tts.save_deadline("a" * 1000)
+    long = tts.save_deadline("a" * 200000)
+    assert short >= 120, short
+    assert long > short, (short, long)
+    assert long <= 1800, long
 
 
 if __name__ == "__main__":
