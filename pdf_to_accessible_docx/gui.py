@@ -340,6 +340,7 @@ class MainFrame(wx.Frame):
         # gets a speaker that writes the line down and nothing else.
         self.automated = bool(automate or screenshot)
         self.speaker = tts.NullSpeaker() if self.automated else tts.default_speaker()
+        self.exit_code = 0
         self.speak_status = bool(self.settings.get("speak_status", True))
         self.output_dir = Path(self.settings.get("output_dir") or default_output_dir())
         self._busy = False
@@ -777,6 +778,10 @@ class MainFrame(wx.Frame):
         self.say(" ".join(parts), focus_status=True)
         self.gauge.SetValue(100 if done and not failed else 0)
         trace("automation: converted %d, failed %d" % (len(done), len(failed)))
+        if not done:
+            # A test run that converted nothing has failed, even if the window
+            # behaved; the exit code is what the runner reads.
+            self.exit_code = 3
         if self._automate:
             wx.CallLater(900, self._capture_and_exit)
 
@@ -905,6 +910,7 @@ class MainFrame(wx.Frame):
             except Exception as exc:  # noqa: BLE001
                 print("screenshot failed: %s" % exc)
                 trace("automation: screenshot failed: %r" % (exc,))
+                self.exit_code = 4
         trace("automation: closing the window")
         self.Close(True)
         trace("automation: Close returned")
@@ -920,6 +926,21 @@ def capture_window(window, path):
     memory.Blit(0, 0, size.width, size.height, screen, position.x, position.y)
     memory.SelectObject(wx.NullBitmap)
     bitmap.SaveFile(str(path), wx.BITMAP_TYPE_PNG)
+
+
+def dump_threads():
+    """Write down every thread and where it is, for a run that will not end."""
+    import traceback
+
+    frames = sys._current_frames()
+    for thread in threading.enumerate():
+        trace("thread %s daemon=%s alive=%s" % (thread.name, thread.daemon, thread.is_alive()))
+        frame = frames.get(thread.ident)
+        if frame is None:
+            continue
+        for line in traceback.format_stack(frame)[-8:]:
+            for part in line.strip().splitlines():
+                trace("    " + part.strip())
 
 
 class App(wx.App):
@@ -987,7 +1008,15 @@ def main(argv=None):
     frame.Show()
     app.MainLoop()
     trace("app: the main loop returned")
-    return 0
+    if frame.automated:
+        # A test run must always end.  Whoever started it is waiting on the exit
+        # code, and there is nobody in front of the window to close it, so
+        # leaving is this program's job.  First say what was still running, in
+        # case something held the process up on the way out.
+        dump_threads()
+        trace("app: leaving with %d" % frame.exit_code)
+        os._exit(frame.exit_code)
+    return frame.exit_code
 
 
 if __name__ == "__main__":
