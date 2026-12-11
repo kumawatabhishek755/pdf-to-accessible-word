@@ -423,15 +423,36 @@ def check_buttons(session):
             next((n for n in names if label.lower() in n.lower()), "missing"))
         if match is None:
             continue
-        try:
-            focusable = bool(match.element.CurrentIsKeyboardFocusable)
-        except Exception:
-            focusable = None
-        session.assert_that("%r is enabled and can take the keyboard focus" % label,
-                            "enabled, visible, focusable",
-                            match.is_enabled() and match.is_visible() and focusable,
-                            "enabled=%s visible=%s focusable=%s"
-                            % (match.is_enabled(), match.is_visible(), focusable))
+        enabled, visible = match.is_enabled(), match.is_visible()
+        focusable, why = None, ""
+        for candidate in (match, None):
+            try:
+                if candidate is None:
+                    # Ask the same question of an element looked up afresh: a
+                    # wrapper from earlier can go stale once a dialog closes.
+                    candidate = session.window.child_window(
+                        title=match.window_text(), control_type="Button")
+                focusable = bool(candidate.element.CurrentIsKeyboardFocusable)
+                why = ""
+                break
+            except Exception as exc:  # noqa: BLE001
+                focusable = None
+                why = "%s" % exc
+        if focusable is None:
+            # Some sessions will not answer this one question.  The keyboard walk
+            # below is the stronger proof, so record what was answered and let it
+            # decide.
+            session.record("%r is enabled and visible (this desktop will not say "
+                           "whether it takes the keyboard)" % label,
+                           "enabled, visible",
+                           "enabled=%s visible=%s; keyboard question failed: %s"
+                           % (enabled, visible, why), ok=enabled and visible)
+        else:
+            session.assert_that("%r is enabled and can take the keyboard focus" % label,
+                                "enabled, visible, focusable",
+                                enabled and visible and focusable,
+                                "enabled=%s visible=%s focusable=%s"
+                                % (enabled, visible, focusable))
     return names
 
 
@@ -454,10 +475,8 @@ def walk_with_tab(session):
     hits = [label for label, _ in EXPECTED_BUTTONS
             if any(label.lower() in " ".join(name.split()).lower() for name in seen)]
     if not seen:
-        # A session with no visible desktop often reports no keyboard focus at
-        # all; the focusable check above still covers what a screen reader needs.
-        print("  the desktop reported no keyboard focus, so the tab walk is not "
-              "counted here", flush=True)
+        session.record("the keyboard walks the buttons", "the tab key reaches them",
+                       "this desktop reported no keyboard focus at all", ok=False)
         return seen
     session.record("the tab key walks the buttons", "every button reachable",
                    "%d of %d buttons reached: %s"
