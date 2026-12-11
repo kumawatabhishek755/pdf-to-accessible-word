@@ -22,6 +22,7 @@ import json
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 import wx
@@ -76,6 +77,23 @@ def save_settings(data):
         target = paths.settings_path()
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def trace(message):
+    """Leave a line behind for a test, when PDF2AW_TRACE names a file.
+
+    A windowed build has no console, so there is nowhere for a print to go.
+    With the variable set, every step of an automated run is written down, and
+    a run that stops halfway says which step it stopped in.
+    """
+    path = os.environ.get("PDF2AW_TRACE")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("%s  %s\n" % (time.strftime("%H:%M:%S"), message))
     except Exception:
         pass
 
@@ -753,6 +771,7 @@ class MainFrame(wx.Frame):
             parts.append("Nothing was converted.")
         self.say(" ".join(parts), focus_status=True)
         self.gauge.SetValue(100 if done and not failed else 0)
+        trace("automation: converted %d, failed %d" % (len(done), len(failed)))
         if self._automate:
             wx.CallLater(900, self._capture_and_exit)
 
@@ -851,14 +870,18 @@ class MainFrame(wx.Frame):
 
     # ---------------------------------------------------------------- close
     def on_close(self, _event=None):
+        trace("on_close: entered")
         self.settings["output_dir"] = str(self.output_dir)
         self.settings["speak_status"] = self.speak_status
         save_settings(self.settings)
+        trace("on_close: settings saved")
         try:
             self.speaker.stop()
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            trace("on_close: the speech engine would not stop: %r" % (exc,))
+        trace("on_close: speech stopped")
         self.Destroy()
+        trace("on_close: window destroyed")
 
     # ------------------------------------------------------------ automation
     def _run_automation(self):
@@ -868,13 +891,18 @@ class MainFrame(wx.Frame):
         wx.CallLater(400, self.on_convert)
 
     def _capture_and_exit(self):
+        trace("automation: capture and exit")
         if self._screenshot:
             try:
                 capture_window(self, self._screenshot)
                 print("screenshot written to %s" % self._screenshot)
+                trace("automation: screenshot written")
             except Exception as exc:  # noqa: BLE001
                 print("screenshot failed: %s" % exc)
+                trace("automation: screenshot failed: %r" % (exc,))
+        trace("automation: closing the window")
         self.Close(True)
+        trace("automation: Close returned")
 
 
 def capture_window(window, path):
@@ -887,6 +915,18 @@ def capture_window(window, path):
     memory.Blit(0, 0, size.width, size.height, screen, position.x, position.y)
     memory.SelectObject(wx.NullBitmap)
     bitmap.SaveFile(str(path), wx.BITMAP_TYPE_PNG)
+
+
+class App(wx.App):
+    """The app, with the trace on when PDF2AW_TRACE asks for one."""
+
+    def OnInit(self):
+        trace("app: started")
+        return True
+
+    def OnExceptionInMainLoop(self):
+        trace("app: exception in the main loop: %r" % (sys.exc_info()[1],))
+        return False
 
 
 def main(argv=None):
@@ -926,7 +966,7 @@ def main(argv=None):
         # A data folder that cannot be written to is a real failure, not a note.
         return 3 if info["paths"]["data_dir_error"] else 0
 
-    app = wx.App(False)
+    app = App(False)
 
     problem = paths.check_data_dir()
     if problem:
@@ -941,6 +981,7 @@ def main(argv=None):
     frame = MainFrame(automate=args.automate, screenshot=args.screenshot)
     frame.Show()
     app.MainLoop()
+    trace("app: the main loop returned")
     return 0
 
 

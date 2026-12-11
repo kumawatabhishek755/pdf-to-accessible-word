@@ -273,6 +273,8 @@ jobs:
       contents: write
     env:
       PYTHONUTF8: "1"
+      # The app has no console to print to, so it writes down what it did here.
+      PDF2AW_TRACE: "C:/tmp/pen/app-trace.txt"
     steps:
       - uses: actions/checkout@v4
 
@@ -366,6 +368,7 @@ jobs:
           git checkout -B ci-portable-evidence
           New-Item -ItemType Directory -Force -Path docs/portable | Out-Null
           Copy-Item C:\tmp\pen\convert-trace.txt docs\portable\ -Force -ErrorAction Continue
+          Copy-Item C:\tmp\pen\app-trace.txt docs\portable\ -Force -ErrorAction Continue
           Copy-Item C:\tmp\pen\window.png docs\portable\ -Force -ErrorAction Continue
           "the extracted copy:" | Out-File docs\portable\listing.txt -Encoding UTF8
           Get-ChildItem "C:\tmp\pen" -Recurse -Depth 2 -ErrorAction SilentlyContinue |
