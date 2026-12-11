@@ -173,22 +173,35 @@ jobs:
           path: dist
 
       - name: What arrived
+        continue-on-error: true
         shell: pwsh
-        run: Get-ChildItem "dist\PDF to Accessible Word" | Select-Object -First 15 Name, Length
+        run: |
+          New-Item -ItemType Directory -Force -Path C:\tmp\gui | Out-Null
+          "python: $(python --version 2>&1)" | Out-File C:\tmp\gui\env.txt -Encoding UTF8
+          python -m pip list 2>&1 | Out-File C:\tmp\gui\env.txt -Append -Encoding UTF8
+          "session: $env:SESSIONNAME  user: $env:USERNAME" | Out-File C:\tmp\gui\env.txt -Append -Encoding UTF8
+          "dist tree:" | Out-File C:\tmp\gui\env.txt -Append -Encoding UTF8
+          Get-ChildItem dist -Recurse -Depth 2 -ErrorAction SilentlyContinue |
+            Select-Object FullName, Length | Out-File C:\tmp\gui\env.txt -Append -Encoding UTF8
+          Get-Content C:\tmp\gui\env.txt
 
       - name: Drive the window through UI Automation
+        continue-on-error: true
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path C:\tmp\gui | Out-Null
           Copy-Item tests\fixtures\structured_en.pdf C:\tmp\gui\input.pdf -Force
-          python tools\gui_smoke_test.py --exe "dist\PDF to Accessible Word\PDF to Accessible Word.exe" --pdf C:\tmp\gui\input.pdf --out C:\tmp\gui
+          $exe = "dist\PDF to Accessible Word\PDF to Accessible Word.exe"
+          python tools\gui_smoke_test.py --exe $exe --pdf C:\tmp\gui\input.pdf --out C:\tmp\gui *> C:\tmp\gui\console.txt
+          "exit code: $LASTEXITCODE" | Out-File C:\tmp\gui\console.txt -Append -Encoding UTF8
+          Get-Content C:\tmp\gui\console.txt -Encoding UTF8
 
       - name: The evidence, even when it failed
         if: always()
         shell: pwsh
         run: |
+          Get-ChildItem C:\tmp\gui -Recurse -ErrorAction SilentlyContinue | Select-Object FullName, Length
           if (Test-Path C:\tmp\gui\report.json) { Get-Content C:\tmp\gui\report.json -Encoding UTF8 }
-          Get-ChildItem C:\tmp\gui -Recurse | Select-Object FullName, Length
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -209,6 +222,20 @@ jobs:
           git add docs/uia
           git commit -m "UI Automation evidence from the Windows runner" || echo "nothing changed"
           git push --force origin ci-uia-evidence
+
+      - name: Fail the job when the window is not usable
+        if: always()
+        shell: pwsh
+        run: |
+          $ok = $false
+          if (Test-Path C:\tmp\gui\report.json) {
+            $report = Get-Content C:\tmp\gui\report.json -Raw -Encoding UTF8 | ConvertFrom-Json
+            $ok = [bool]$report.ok
+            if (-not $ok) { Write-Host "the test said: $($report.failure)" }
+          } else {
+            Write-Host "no report.json was written: the test never got as far as starting the app"
+          }
+          if (-not $ok) { throw "the window did not pass its UI Automation checks; the evidence is on the ci-uia-evidence branch" }
 
   portable-zip-check:
     name: extract the portable zip and use it like a pen drive copy
