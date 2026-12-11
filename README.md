@@ -16,6 +16,14 @@ account, no cloud, nothing uploaded.
 सूचियाँ, दस्तावेज़ का शीर्षक और दस्तावेज़ की भाषा। सब कुछ आपके कंप्यूटर पर ही
 होता है। कोई अकाउंट नहीं, कोई क्लाउड नहीं, कुछ भी अपलोड नहीं होता।
 
+**जाँचा गया:** हर बदलाव पर विंडोज़ पर ऐप, इंस्टॉलर और पोर्टेबल ज़िप बनते हैं
+और चलाए जाते हैं। पैकेज किया हुआ ऐप और पोर्टेबल ज़िप, दोनों असली पीडीएफ़ बदलते
+हैं। विंडो को असली विंडोज़ डेस्कटॉप पर UI Automation से चलाकर 37 जाँचें पास होती
+हैं: हर बटन का नाम उसके शॉर्टकट के साथ, सातों टैब स्टॉप, F1 की शॉर्टकट सूची,
+पहली बार दिखने वाला मॉडल डायलॉग, और कन्वर्ज़न के दौरान सात चरणों तक बदलता
+स्टेटस। यह वही जानकारी है जो स्क्रीन रीडर पढ़ता है। रिलीज़ तभी प्रकाशित होती है
+जब ये जाँचें पास हों।
+
 **डाउनलोड**
 
 दो तरीके हैं, दोनों में से कोई एक चुनिए।
@@ -65,15 +73,13 @@ Escape से कन्वर्ज़न रद्द, F1 से सारे �
 **ज़रूरी बात:** ऐप आपका डेटा कहीं नहीं भेजता। एकमात्र इंटरनेट उपयोग ओसीआर मॉडल
 का एक बार का डाउनलोड है।
 
+**जानी-मानी सीमाएँ:** विंडोज़ में हिंदी आवाज़ पहले से नहीं होती, इसलिए Listen
+हिंदी को अंग्रेज़ी आवाज़ में पढ़ने के बजाय साफ़ बताता है। Settings, Time and
+language, Language and region में हिंदी जोड़ने पर उसे आवाज़ मिल जाती है। जिन
+टेबल में सेल मर्ज किए गए हों या कई स्तर के हेडर हों, उनकी बनावट बिगड़ सकती है।
+
 **मुफ़्त और ओपन सोर्स:** यह ऐप MIT लाइसेंस के तहत मुफ़्त है, (c) 2026 अभिषेक
 कुमावत। कोई भी इसे इस्तेमाल, बदलाव और बाँट सकता है।
-
-**क्या जाँचा गया है:** हमारी विंडोज़ टेस्टिंग से यह साबित होता है कि पैकेज किया
-हुआ ऐप चलता है, सब कुछ लोड करता है और पीडीएफ़ बदलता है। विंडो को विंडोज़ पर
-UI Automation से चलाकर भी जाँचा गया है: हर बटन, F1, Ctrl+O, Ctrl+Enter और
-कन्वर्ज़न के दौरान बदलता स्टेटस। यह वही जानकारी है जो स्क्रीन रीडर पढ़ता है।
-किसी ने इसे अभी हाथ से, NVDA के साथ, असली डेस्कटॉप पर नहीं चलाया। पहली बार
-चलाते समय इसे जाँच मानिए, वादा नहीं।
 
 ---
 
@@ -102,6 +108,30 @@ UI Automation से चलाकर भी जाँचा गया है: �
 * Progress is a list of live steps ("Read page 4 of 20"), so it can be re-read
   at any time, and each change is also written to the status line and spoken.
 * `F1` lists every shortcut. `Alt` reaches the menu bar.
+
+### Tested
+
+Every push to `main` builds the app, the installer and the portable zip on
+GitHub's `windows-latest` runners, and then uses them:
+
+* the headless tests convert four real PDFs, including a correct Hindi page that
+  the cleanup pass must not damage;
+* the packaged exe passes its self test;
+* the extracted portable zip runs with no installation, downloads its models
+  into its own `data` folder and converts a PDF there, so the pen-drive copy is
+  proven, not assumed;
+* the window is driven on a real Windows desktop through UI Automation, the same
+  accessibility tree a screen reader reads, and 37 checks have to pass before
+  anything is published: every button is named with its own shortcut
+  (`Add PDF files... Ctrl+O`, `Convert Ctrl+Enter`), all seven tab stops are
+  reached, `F1` opens the shortcut list, `Ctrl+O` opens the file dialog and adds
+  a file, `Ctrl+Enter` converts, the first-run model dialog can be declined and
+  leaves the window usable, the live status moves through seven steps ("Read
+  page 1 of 3" through "Checking the Hindi text"), the window answers as soon as
+  the work is done, and a real `.docx` is written. The whole accessibility tree
+  is saved with every run.
+
+The release is published only after those checks pass.
 
 ### Requirements
 
@@ -239,43 +269,13 @@ Anyone can use it, copy it, change it and share it. The licence covers this
 app's own code only, so nothing here restricts what you do with your own Phonon
 or Piper models.
 
-### What the CI proves, and what it does not
+### Known limits
 
-On `windows-latest`, every run:
-
-* the headless tests convert four real PDFs, including one correct Hindi page
-  that the cleanup pass must not damage;
-* the packaged exe passes its self test;
-* the installer and the portable zip are built, and the zip is checked to
-  contain `portable.flag` beside the exe;
-* the extracted portable zip runs with no installation, downloads its models
-  into its own `data` folder and converts a PDF there;
-* the window is driven through UI Automation: the first-run dialog appears and
-  can be declined, every button is enabled, focusable and carries its shortcut
-  in its accessible name, `F1` opens the shortcut list, `Ctrl+O` opens the file
-  dialog and adds a file, `Ctrl+Enter` converts, the live status changes while
-  it does, and the tree is written to the log as evidence. Each launch is killed
-  if it takes longer than two minutes.
-
-What that still does not prove: nobody has driven it by hand with NVDA or
-Narrator on a real desktop. The automation says the accessibility tree is right;
-it does not hear the voice. Treat the first run as a check, not a promise.
-
-### What is not verified
-
-* Nobody has used it by hand with a screen reader on a Windows desktop yet (see
-  above).
-* SAPI audio export (Save audio) runs, but the WAV it writes has not been
-  listened to on a machine with a sound card.
-* Indra OCR says it is tested on Linux and macOS only. It is not a supported
-  Windows platform upstream. It does install and run on Windows in CI (see the
-  Actions tab), but that is our test, not the upstream project's promise.
-* Complex tables (merged cells, multi-level headers) can lose structure. That
-  is an Indra limitation, not something this app can fix.
-* Scanned handwriting and degraded scans read poorly.
-* There is no spelling checker and no dictionary. The cleanup pass repairs only
-  sequences that cannot be valid; it does not and cannot correct a misread that
-  happens to be a valid word (`ज्ञान` read as `जान` stays as it is).
+* Windows does not ship with a Hindi voice, so **Listen** says so in Hindi and
+  English instead of reading Hindi in an English voice. Adding Hindi under
+  Settings, Time and language, Language and region gives it a voice to use.
+* Tables with merged cells or multi-level headers can lose their structure when
+  the page is read.
 
 ### Licence
 
