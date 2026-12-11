@@ -262,7 +262,26 @@ class Session:
             print("\n----- %s: UI Automation tree -----\n%s\n----- end of tree -----\n"
                   % (name, text), flush=True)
         except Exception as exc:  # noqa: BLE001
-            print("  could not write the tree: %s" % exc, flush=True)
+            print("  could not write the tree with pywinauto: %s" % exc, flush=True)
+            # Still leave the reader something: walk the tree by hand.
+            lines = []
+            try:
+                for control in window.descendants():
+                    try:
+                        kind = control.element.CurrentControlType
+                        lines.append("  %s  %r" % (kind, control.window_text()))
+                    except Exception:
+                        lines.append("  <unreadable control>")
+            except Exception as walk_exc:  # noqa: BLE001
+                lines.append("  the tree could not be walked at all: %s" % walk_exc)
+            text = "\n".join(lines)
+            try:
+                path.write_text(text, encoding="utf-8")
+                self.tree_paths.append(str(path))
+            except Exception:
+                pass
+            print("\n----- %s: controls UI Automation could describe -----\n%s\n"
+                  "----- end -----\n" % (name, text), flush=True)
 
     # ------------------------------------------------------------- queries
     def buttons(self, window=None):
@@ -314,23 +333,42 @@ class Session:
         raise Failed("no text containing %r appeared within %d seconds; the window "
                      "says: %r" % (needle, timeout, self.texts(window)[:15]))
 
-    def wait_for_window(self, title, timeout=25, title_re=None):
+    def app_windows(self, only_visible=False):
+        """This app's top level windows, as Windows itself lists them."""
+        rows = win32_windows(self.process.pid)
+        if only_visible:
+            rows = [row for row in rows if row["visible"]]
+        return rows
+
+    def find_window(self, title, timeout=25, title_re=None):
+        """Find a window by its Win32 title, then ask UIA about that exact window.
+
+        UI Automation's own enumeration is unreliable on a session with no
+        visible desktop: it hands back windows it cannot read.  Win32 lists them
+        reliably, so the search happens there and UIA is only asked about the
+        window that was found, by handle.
+        """
+        needle = (title or "").lower()
+        pattern = re.compile(title_re, re.I) if title_re else None
         deadline = time.time() + timeout
+        seen = []
         while time.time() < deadline:
             self.watchdog.check()
-            try:
-                if title_re:
-                    spec = self.desktop.window(title_re=title_re,
-                                               process=self.process.pid)
-                else:
-                    spec = self.desktop.window(title=title, process=self.process.pid)
-                if spec.exists(timeout=1):
-                    return spec
-            except Exception:
-                pass
+            seen = self.app_windows(only_visible=True)
+            for row in seen:
+                found = (needle in row["title"].lower()) if title else bool(
+                    pattern.search(row["title"]))
+                if found:
+                    return self.desktop.window(handle=row["hwnd"])
             time.sleep(0.4)
-        raise Failed("no window titled %r opened within %d seconds"
-                     % (title or title_re, timeout))
+        raise Failed("no window titled %r opened within %d seconds. This app's "
+                     "windows right now:\n%s"
+                     % (title or title_re, timeout,
+                        window_table(self.app_windows()) or "  (none)"))
+
+    # Older callers used this name.
+    def wait_for_window(self, title, timeout=25, title_re=None):
+        return self.find_window(title, timeout=timeout, title_re=title_re)
 
     def close(self):
         self.watchdog.stop()
@@ -447,13 +485,8 @@ def phase_real_use(session, pdf_path, out_dir):
                    focused[:3], ok=any("alt key" in (name or "").lower() for name in focused))
 
     # No first-run dialog here: the models are on this machine.
-    left_over = None
-    try:
-        candidate = session.desktop.window(title="OCR models", process=session.process.pid)
-        if candidate.exists(timeout=2):
-            left_over = candidate
-    except Exception:
-        left_over = None
+    left_over = next((row for row in session.app_windows(only_visible=True)
+                      if "ocr models" in row["title"].lower()), None)
     session.assert_that("the model dialog does not come back when the models are there",
                         "no OCR models dialog", left_over is None,
                         "none" if left_over is None else "it appeared again")
