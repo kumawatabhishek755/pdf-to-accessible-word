@@ -379,6 +379,9 @@ jobs:
           "the extracted copy:" | Out-File docs\portable\listing.txt -Encoding UTF8
           Get-ChildItem "C:\tmp\pen" -Recurse -Depth 2 -ErrorAction SilentlyContinue |
             Select-Object FullName, Length | Out-File docs\portable\listing.txt -Append -Encoding UTF8
+          "the output folder:" | Out-File docs\portable\listing.txt -Append -Encoding UTF8
+          Get-ChildItem "C:\Users\runneradmin\Documents" -Recurse -ErrorAction SilentlyContinue |
+            Select-Object FullName, Length | Out-File docs\portable\listing.txt -Append -Encoding UTF8
           Get-ChildItem docs\portable | Select-Object Name, Length
           git add -A docs/portable
           git commit -m "Portable copy trace from the Windows runner"
@@ -401,8 +404,12 @@ jobs:
           Write-Host "models are here:"; Get-ChildItem $hub -Recurse -File | Select-Object -First 5 FullName
           if (-not (Test-Path (Join-Path $root "data\settings.json"))) { throw "the settings were not written beside the exe" }
           Get-Content (Join-Path $root "data\settings.json") -Encoding UTF8
-          $docx = Get-ChildItem -Path $root, "C:\Users\runneradmin\Documents" -Filter *.docx -Recurse -ErrorAction SilentlyContinue
-          if (-not $docx) { throw "no .docx was written" }
+          # Only the output folder.  python-docx ships its own default.docx inside
+          # the app, so searching the app folder "finds" a document that was never
+          # written; that is how this check passed while nothing was converted.
+          $out = "C:\Users\runneradmin\Documents\PDF to Word"
+          $docx = @(Get-ChildItem -Path $out -Filter *.docx -Recurse -ErrorAction SilentlyContinue)
+          if (-not $docx) { throw "no .docx was written to the output folder ($out)" }
           $docx | Select-Object FullName, Length
           Get-ChildItem $root | Select-Object Name
 

@@ -606,7 +606,10 @@ class MainFrame(wx.Frame):
     # --------------------------------------------------------------- models
     def _check_models(self):
         """Runs on a worker thread at startup."""
-        if models_present():
+        present = models_present()
+        trace("app: models present: %s; HF_HOME: %r; data: %r" % (
+            present, os.environ.get("HF_HOME", ""), str(paths.data_dir())))
+        if present:
             wx.CallAfter(self.say, "The OCR models are ready. Add a PDF to begin.", False)
         elif self._automate or self._screenshot:
             # A test run must never sit on a modal dialog waiting for a click.
@@ -677,6 +680,10 @@ class MainFrame(wx.Frame):
                 download_models(progress=lambda fraction, message: wx.CallAfter(
                     self._quiet_progress, message, fraction))
             except Exception as exc:  # noqa: BLE001
+                # A test run that cannot fetch its models has failed, even if
+                # the window behaved: say so in the trace and in the exit code.
+                trace("automation: the model download failed: %r" % (exc,))
+                self.exit_code = 5
                 wx.CallAfter(self.say, "The OCR models could not be downloaded: %s" % exc,
                              False)
                 wx.CallAfter(self._capture_and_exit)
@@ -704,6 +711,7 @@ class MainFrame(wx.Frame):
             if self._automate or self._screenshot:
                 # An automated run has nobody to click a dialog: fetch the models
                 # and carry on, saying what is happening.
+                trace("automation: the OCR models are missing, fetching them")
                 self.say("The OCR models are missing. Downloading them for this "
                          "automated run.", speak=False)
                 self._download_quietly(self.on_convert)
@@ -937,12 +945,16 @@ def stop_progress_monitor():
     after the window had gone, holding the process open.
     """
     try:
-        import tqdm.monitor as tqdm_monitor
-
-        running = getattr(tqdm_monitor, "_monitor", None)
-        if running is not None:
-            running.exit()
-            trace("app: stopped the progress monitor")
+        for name in ("tqdm._monitor", "tqdm.monitor"):
+            try:
+                module = __import__(name, fromlist=["_monitor"])
+            except Exception:
+                continue
+            running = getattr(module, "_monitor", None)
+            if running is not None:
+                running.exit()
+                trace("app: stopped the progress monitor")
+            return
     except Exception as exc:  # noqa: BLE001
         trace("app: the progress monitor would not stop: %r" % (exc,))
 
