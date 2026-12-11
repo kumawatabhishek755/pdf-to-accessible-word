@@ -267,6 +267,10 @@ jobs:
     # The conversion inside waits up to 25 minutes for a busy runner, so the
     # job itself has to allow for that and the steps around it.
     timeout-minutes: 40
+    # Needed only so the trace can be published on a branch where a link can
+    # reach it; nothing here writes to the repository otherwise.
+    permissions:
+      contents: write
     env:
       PYTHONUTF8: "1"
     steps:
@@ -304,14 +308,72 @@ jobs:
       - name: Convert a PDF from the extracted copy, models and all
         shell: pwsh
         run: |
+          # A conversion takes about a minute; a busy runner may take several.
+          # So wait up to 25 minutes, but notice the difference between slow and
+          # stuck: if nothing at all changes for five minutes, stop and keep the
+          # trace, rather than sitting on the full 25.
           $exe = "C:\tmp\pen\PDF to Accessible Word\PDF to Accessible Word.exe"
+          $root = "C:\tmp\pen\PDF to Accessible Word"
+          $trace = "C:\tmp\pen\convert-trace.txt"
+          "started: $((Get-Date).ToString('o'))" | Out-File $trace -Encoding UTF8
           $proc = Start-Process -FilePath $exe -ArgumentList @("--automate","C:\tmp\pen\input.pdf","--screenshot","C:\tmp\pen\window.png") -PassThru
-          if (-not $proc.WaitForExit(1500000)) {
-            $proc.Kill()
-            throw "the portable copy did not finish in 25 minutes"
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $lastSignature = ""
+          $lastChangeAt = 0
+          $verdict = "still running"
+          while (-not $proc.HasExited) {
+            Start-Sleep -Seconds 10
+            try {
+              $proc.Refresh()
+              $cpu = [math]::Round($proc.TotalProcessorTime.TotalSeconds, 1)
+              $threads = $proc.Threads.Count
+              $conns = @(Get-NetTCPConnection -OwningProcess $proc.Id -ErrorAction SilentlyContinue).Count
+            } catch { break }
+            $modelsMb = 0; $modelFiles = 0
+            if (Test-Path "$root\data\models") {
+              $files = @(Get-ChildItem "$root\data\models" -Recurse -File -ErrorAction SilentlyContinue)
+              $modelFiles = $files.Count
+              if ($modelFiles) { $modelsMb = [math]::Round((($files | Measure-Object Length -Sum).Sum / 1MB), 1) }
+            }
+            $docx = @(Get-ChildItem -Path $root, "$env:USERPROFILE\Documents" -Filter *.docx -Recurse -ErrorAction SilentlyContinue).Count
+            $png = if (Test-Path C:\tmp\pen\window.png) { (Get-Item C:\tmp\pen\window.png).Length } else { 0 }
+            $elapsed = [math]::Round($clock.Elapsed.TotalSeconds)
+            $line = "{0,5}s  cpu={1,6}s  threads={2}  connections={3}  models={4}MB in {5} files  docx={6}  window.png={7} bytes" -f `
+              $elapsed, $cpu, $threads, $conns, $modelsMb, $modelFiles, $docx, $png
+            $line | Tee-Object -FilePath $trace -Append
+            $signature = "$modelsMb/$modelFiles/$docx/$png/$cpu"
+            if ($signature -ne $lastSignature) { $lastSignature = $signature; $lastChangeAt = $clock.Elapsed.TotalSeconds }
+            if (($clock.Elapsed.TotalSeconds - $lastChangeAt) -ge 300) { $verdict = "nothing changed for five minutes, so it is stuck rather than slow"; break }
+            if ($clock.Elapsed.TotalSeconds -ge 1500) { $verdict = "the portable copy did not finish in 25 minutes"; break }
           }
-          Write-Host "exit code: $($proc.ExitCode)"
-          if ($proc.ExitCode -ne 0) { throw "the portable copy failed ($($proc.ExitCode))" }
+          if (-not $proc.HasExited) { $proc.Kill(); Start-Sleep -Seconds 2 }
+          "verdict: $verdict" | Tee-Object -FilePath $trace -Append
+          "exit code: $($proc.ExitCode)" | Tee-Object -FilePath $trace -Append
+          Get-Content $trace -Tail 10
+          if ($verdict -ne "still running") { throw "$verdict (the trace is on the ci-portable-evidence branch)" }
+          if ($proc.ExitCode -ne 0) { throw "the portable copy failed ($($proc.ExitCode)); the trace is on the ci-portable-evidence branch" }
+
+      - name: Publish the trace on a branch, where a link can reach it
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          # A convenience, never the reason the build fails.
+          $ErrorActionPreference = "Continue"
+          git config --global --add safe.directory (Get-Location).Path
+          git config user.name "build bot"
+          git config user.email "build@users.noreply.github.com"
+          git checkout -B ci-portable-evidence
+          New-Item -ItemType Directory -Force -Path docs/portable | Out-Null
+          Copy-Item C:\tmp\pen\convert-trace.txt docs\portable\ -Force -ErrorAction Continue
+          Copy-Item C:\tmp\pen\window.png docs\portable\ -Force -ErrorAction Continue
+          "the extracted copy:" | Out-File docs\portable\listing.txt -Encoding UTF8
+          Get-ChildItem "C:\tmp\pen" -Recurse -Depth 2 -ErrorAction SilentlyContinue |
+            Select-Object FullName, Length | Out-File docs\portable\listing.txt -Append -Encoding UTF8
+          Get-ChildItem docs\portable | Select-Object Name, Length
+          git add -A docs/portable
+          git commit -m "Portable copy trace from the Windows runner"
+          git push --force origin ci-portable-evidence
 
       - name: Everything stayed inside the folder
         shell: pwsh
