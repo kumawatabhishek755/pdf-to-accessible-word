@@ -43,8 +43,7 @@ jobs:
           python -m pdf_to_accessible_docx tests/fixtures/structured_en.pdf -o out/structured_en.docx --verify-json out/structured_en.json
           python -m pdf_to_accessible_docx tests/fixtures/hindi_scan.pdf -o out/hindi_scan.docx
           python -m pdf_to_accessible_docx tests/fixtures/hindi_legacy.pdf -o out/hindi_legacy.docx
-          python -m pdf_to_accessible_docx tests/fixtures/hindi_cleanup.pdf -o out/hindi_cleanup.docx --review-json out/hindi_cleanup_review.json
-          Get-Content out/hindi_cleanup_review.json -Encoding UTF8
+          python -m pdf_to_accessible_docx tests/fixtures/hindi_cleanup.pdf -o out/hindi_cleanup.docx
         shell: pwsh
 
       - uses: actions/upload-artifact@v4
