@@ -21,15 +21,19 @@ on:
       asset_url:
         description: "portable zip to test"
         required: false
-        default: "https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.3/PDF-to-Accessible-Word-Portable-Windows.zip"
+        default: "https://github.com/saralhq/pdf-to-accessible-word/releases/download/v1.0.4/PDF-to-Accessible-Word-Portable-Windows.zip"
       asset_bytes:
         description: "expected size of that zip (0 to skip the check)"
         required: false
-        default: "119540720"
+        default: "119542089"
       fixtures_ref:
         description: "tag the test PDFs are fetched from"
         required: false
-        default: "v1.0.3"
+        default: "v1.0.4"
+      label:
+        description: "names the evidence branch, so two builds can be compared"
+        required: false
+        default: "1.0.4"
 
 # This job writes nothing to the app. The one write it needs is its own evidence:
 # the case log is committed to a ci-bug-audit branch, the same way the app's own
@@ -54,6 +58,7 @@ jobs:
       ASSET_URL: ${{ inputs.asset_url }}
       ASSET_BYTES: ${{ inputs.asset_bytes }}
       FIXTURES_REF: ${{ inputs.fixtures_ref }}
+      LOCAL_LABEL: ${{ inputs.label }}
     steps:
       - uses: actions/checkout@v4
 
@@ -415,17 +420,22 @@ jobs:
                        "cannot be created", "add a pdf first", "could not be downloaded")
 
               def wait_final(self, timeout=None):
-                  """Wait for the app to say the batch is over, and return that sentence."""
+                  """Wait for a sentence that is new since this call started.
+
+                  Comparing against the text at entry matters after a cancel: the
+                  previous batch's sentence is still in the box, and matching it
+                  again would return before the new work had done anything.
+                  """
                   timeout = timeout or self.timeout
+                  start_text = self.messages()
                   end = time.time() + timeout
-                  last = ""
                   while time.time() < end:
-                      said = self.messages().lower()
-                      if any(p in said for p in self.FINAL):
-                          return self.messages()
-                      last = self.messages()
+                      full = self.messages()
+                      fresh = full[len(start_text):] if full.startswith(start_text) else full
+                      if any(p in fresh.lower() for p in self.FINAL):
+                          return full
                       if self.proc.poll() is not None:
-                          return last
+                          return full
                       time.sleep(0.5)
                   note("NOTE: no final sentence within %ds; the app is still busy" % timeout)
                   return self.messages()
@@ -942,10 +952,9 @@ jobs:
                       note("pressed Download now")
                       dl = app.wait_window("Downloading the OCR models", 40)
                       print("   the download window is up at %.1f MB" % cache_mb(), flush=True)
-                      time.sleep(1.0)
                       at_cancel = cache_mb()
                       dl.child_window(title="Cancel", control_type="Button").invoke()
-                      print("   pressed Cancel at %.1f MB" % at_cancel, flush=True)
+                      print("   pressed Cancel at %.1f MB, with no pause first" % at_cancel, flush=True)
                       said = ""
                       end = time.time() + 25
                       while time.time() < end:
@@ -1049,23 +1058,31 @@ jobs:
 
       - name: Publish the case log on a branch, where it can be read without a token
         if: always()
-        continue-on-error: true
+        # No continue-on-error: a run whose evidence never arrived must not look
+        # green. That is how a stale branch got read as a fresh result once.
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Continue"
+          $ErrorActionPreference = "Stop"
+          $branch = "audit/$env:LOCAL_LABEL-run$env:GITHUB_RUN_NUMBER"
+          Write-Host "publishing the case log to $branch"
           git config --global --add safe.directory (Get-Location).Path
           git config user.name "bug audit"
           git config user.email "audit@users.noreply.github.com"
-          git checkout -B ci-bug-audit
+          # A fresh branch every run, so no push can be rejected for a conflict
+          # and two builds' logs can never overwrite each other.
+          git checkout -B $branch
           New-Item -ItemType Directory -Force -Path docs/audit | Out-Null
-          Copy-Item C:\tmp\audit\cases.log docs\audit\ -Force -ErrorAction Continue
-          Copy-Item C:\tmp\audit\trace\*.txt docs\audit\ -Force -ErrorAction Continue
-          Copy-Item C:\tmp\audit\shots\*.png docs\audit\ -Force -ErrorAction Continue
+          Copy-Item C:\tmp\audit\cases.log docs\audit\ -Force
+          Copy-Item C:\tmp\audit\trace\*.txt docs\audit\ -Force
+          Copy-Item C:\tmp\audit\shots\*.png docs\audit\ -Force
           Get-ChildItem docs/audit | Select-Object Name, Length
           git add -A docs/audit
-          git commit -m "bug audit case log from the Windows runner"
-          git push --force origin ci-bug-audit
-          "push exit: $LASTEXITCODE"
+          git commit -m "bug audit case log for $env:LOCAL_LABEL from the Windows runner"
+          git status --short
+          git push origin "HEAD:refs/heads/$branch"
+          Write-Host "pushed to $branch"
+          "The case log is on branch $branch, at docs/audit/cases.log" |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Anything the driver left running
         if: always()
