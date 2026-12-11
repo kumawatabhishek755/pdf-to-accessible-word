@@ -28,8 +28,6 @@ def build_parser():
     ap.add_argument("--font", default="Nirmala UI", help="font name (default Nirmala UI)")
     ap.add_argument("--keep-md", default=None, help="also write the intermediate markdown here")
     ap.add_argument("--verify-json", default=None, help="write the verification report as JSON here")
-    ap.add_argument("--review-json", default=None,
-                    help="write the lines that need a human look as JSON here")
     ap.add_argument("--no-normalize", action="store_true",
                     help="leave the Hindi text exactly as the OCR read it")
     ap.add_argument("--verbose", action="store_true", help="print every heading and its level")
@@ -64,11 +62,6 @@ def main(argv=None):
     report["pages"] = result.pages
     report["output"] = str(result.output_path)
     report["seconds"] = result.seconds
-    if args.review_json:
-        Path(args.review_json).parent.mkdir(parents=True, exist_ok=True)
-        with open(args.review_json, "w", encoding="utf-8") as fh:
-            json.dump([flag.as_row() for flag in result.flags], fh, indent=2,
-                      ensure_ascii=False)
     if args.verify_json:
         Path(args.verify_json).parent.mkdir(parents=True, exist_ok=True)
         with open(args.verify_json, "w", encoding="utf-8") as fh:

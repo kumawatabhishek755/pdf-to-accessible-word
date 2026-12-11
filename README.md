@@ -59,17 +59,8 @@ your PC" दिखाएगा। **More info** दबाइए, फिर **Run
 5. बनने के बाद **Listen** (Ctrl+L) से दस्तावेज़ सुनिए, या **Save audio** (Ctrl+S)
    से उसे WAV फ़ाइल में सेव कीजिए।
 
-**जाँचने वाली पंक्तियाँ (Ctrl+R)**
-
-ओसीआर कभी-कभी अक्षर बदल देता है: ज्ञ की जगह जा, प्र की जगह पर, श्च की जगह शि।
-लेकिन ज्ञान, प्रेम और शास्त्र सही शब्द हैं, इसलिए ऐप इन्हें अपने आप नहीं बदलता।
-वह ऐसी पंक्तियों की सूची दिखाता है जिन्हें इंसान को देखना चाहिए, और हर पंक्ति के
-साथ बताता है कि कौन-सा शब्द संदिग्ध है। जो गलतियाँ किसी सही शब्द में हो ही नहीं
-सकतीं (जैसे हलंत पर लगी मात्रा, दो हलंत, दंडे के आगे-पीछे की जगह), वे अपने आप
-ठीक हो जाती हैं।
-
 **कीबोर्ड:** Alt से मेन्यू, Tab से बटन, Delete से चुनी हुई फ़ाइल हटाइए,
-Escape से कन्वर्ज़न रद्द, Ctrl+R से जाँचने वाली पंक्तियाँ, F1 से सारे शॉर्टकट।
+Escape से कन्वर्ज़न रद्द, F1 से सारे शॉर्टकट।
 
 **ज़रूरी बात:** ऐप आपका डेटा कहीं नहीं भेजता। एकमात्र इंटरनेट उपयोग ओसीआर मॉडल
 का एक बार का डाउनलोड है।
@@ -97,8 +88,7 @@ UI Automation से चलाकर भी जाँचा गया है: �
 2. Rebuilds the document from the OCR layout: headings, paragraphs, lists,
    tables, captions.
 3. Cleans up the Devanagari: repairs sequences no correct word can contain, and
-   lists the doubtful words for a person instead of guessing (see
-   [Hindi cleanup](#hindi-cleanup-what-is-repaired-and-what-is-only-flagged)).
+   changes nothing else (see [Hindi cleanup](#hindi-cleanup-what-is-repaired)).
 4. Writes a real `.docx`: `Heading 1/2/3` paragraph styles, `w:tbl` tables with
    `w:tblHeader` on the first row and a table caption, `w:numPr` list numbering,
    a document title and a document language (`hi-IN` by default, `--lang` to
@@ -112,7 +102,6 @@ UI Automation से चलाकर भी जाँचा गया है: �
 * Progress is a list of live steps ("Read page 4 of 20"), so it can be re-read
   at any time, and each change is also written to the status line and spoken.
 * `F1` lists every shortcut. `Alt` reaches the menu bar.
-* `Ctrl+R` opens the list of lines that may hold a misread word.
 
 ### Requirements
 
@@ -120,6 +109,8 @@ UI Automation से चलाकर भी जाँचा गया है: �
 * About 1 GB of RAM is enough: one worker, one thread, one page at a time
   (Indra peaks around 600 MB for an A4 page).
 * The OCR models (about 89 MB) are downloaded once, on your say-so.
+* `indra-ocr` is pinned to `>=1.2.0,<2` in `requirements.txt`, so a future major
+  release cannot quietly change how the OCR behaves underneath you.
 
 ### Install
 
@@ -161,14 +152,13 @@ current working directory, so a shortcut or the Start menu cannot send the data
 folder somewhere else. Without the marker file, the app behaves exactly like the
 installed one.
 
-### Hindi cleanup: what is repaired and what is only flagged
+### Hindi cleanup: what is repaired
 
 OCR of Devanagari mixes up a few shapes, and the confusions are not
-substitutions. `ज्ञ` is sometimes `जा`, and `ज्ञान` is also a real word. So the
-pass is split in two, and the split is the point.
-
-**Repaired automatically** - sequences no correct Devanagari word contains, so
-fixing them cannot damage a good word:
+substitutions: `ज्ञ` is sometimes a misread `जा`, but `ज्ञान` is a real word, and
+`प्रेम`, `शास्त्र`, `पश्चिम` are all correct. A blanket replace would quietly
+wreck them. So the pass repairs only sequences that no correct Devanagari word
+contains, and changes nothing else:
 
 | What | Example | Why it is safe |
 | --- | --- | --- |
@@ -181,24 +171,25 @@ fixing them cannot damage a good word:
 | Spaces around a danda | `राम।सीता` becomes `राम। सीता` | a danda takes no space before it and one after |
 
 A zero-width non-joiner straight after a halant is real Devanagari (an explicit
-halant) and is kept.
+halant) and is kept. `ज्ञ`, `प्र` and `श्च` are left exactly as they came out of
+the OCR: the app never guesses a word. Turn the pass off with `--no-normalize`
+on the command line.
 
-**Listed for a person, never changed** - correct words and misreads look the
-same:
+### Resolution (dpi)
 
-* `ज्ञ` (often a misread `जा`)
-* `प्र` (often a misread `पर`)
-* `श्च` (often a misread `शि`)
-* an anusvara straight after a halant, and two anusvaras in a row
+Pages are rasterised at 200 dpi before OCR. The theory that 300 dpi would read
+Devanagari conjuncts better was measured rather than assumed
+(`tools/dpi_experiment.py`): the same conjunct-heavy Hindi text was drawn as a
+150 dpi scan and a 300 dpi scan, at 12pt and at 10pt, and converted at both
+settings. The conjuncts themselves came out identical every time - 35 of 35 for
+each of श्च, ज्ञ, प्र, क्ष and त्र at both settings, in all four pages - and the
+word-level differences went in both directions (200 dpi won one page, 300 dpi
+won three). There was no stable gain and no gain worth the extra pixels, so 200
+stays the default.
 
-Each one becomes a line in the "lines to review" list with the line number, the
-word and what to compare it with, and the list is ranked with a small built-in
-list of common Hindi words: a word the list knows (`ज्ञान`, `प्रेम`, `शास्त्र`,
-`पश्चिम`) is marked "probably fine" and sorted last, an unknown one is marked
-"check". You can add your own words, one per line, in `data/words.txt` next to
-the settings.
-
-Turn the whole pass off with `--no-normalize` on the command line.
+If you want to try 300 anyway, it is a setting: add `"dpi": 300` to
+`settings.json` in the settings folder (About shows the path), or pass
+`--dpi 300` on the command line.
 
 ### Build from source
 
@@ -283,8 +274,8 @@ it does not hear the voice. Treat the first run as a check, not a promise.
   is an Indra limitation, not something this app can fix.
 * Scanned handwriting and degraded scans read poorly.
 * There is no spelling checker and no dictionary. The cleanup pass repairs only
-  sequences that cannot be valid, and flags the confusions it cannot settle; it
-  will miss misreads that do not fit one of those patterns.
+  sequences that cannot be valid; it does not and cannot correct a misread that
+  happens to be a valid word (`ज्ञान` read as `जान` stays as it is).
 
 ### Licence
 

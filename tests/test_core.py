@@ -138,20 +138,16 @@ def test_cleanup_pass_does_not_damage_correct_hindi():
     assert norm["lines_checked"] >= 3, norm
 
 
-def test_cleanup_reports_what_it_did_and_what_to_check():
+def test_cleanup_reports_what_it_did():
     result, _ = _convert("hindi_cleanup.pdf")
     norm = result.report["normalization"]
-    assert "changes" in norm and "flags" in norm
-    for flag in result.flags:
-        assert flag.where.startswith("Line ")
-        assert flag.severity in ("check", "probably fine")
-        assert flag.issue
+    assert "changes" in norm and "fixed" in norm
+    assert norm["lines_checked"] >= 3
 
 
 def test_cleanup_can_be_switched_off():
     result, out = _convert("hindi_cleanup.pdf", normalize=False)
     assert result.report["normalization"] == {}
-    assert result.flags == []
 
 
 def test_verify_reads_back_what_was_written():

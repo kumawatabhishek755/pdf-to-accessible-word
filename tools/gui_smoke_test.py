@@ -50,8 +50,31 @@ EXPECTED_BUTTONS = (
     ("Save audio", "Ctrl+S"),
     ("Open output folder", "Ctrl+Shift+O"),
     ("Change", "Ctrl+D"),
-    ("Review flagged lines", "Ctrl+R"),
 )
+
+
+def write_diagnostics(out_dir):
+    """When a check fails, say what the desktop actually looked like."""
+    lines = ["session: %s" % os.environ.get("SESSIONNAME", "?"),
+             "user: %s" % os.environ.get("USERNAME", "?"),
+             "top level windows UI Automation can see:"]
+    try:
+        from pywinauto import Desktop
+
+        for window in Desktop(backend="uia").windows():
+            try:
+                lines.append("  %r  [%s]" % (window.window_text(),
+                                             window.element.CurrentClassName))
+            except Exception:
+                lines.append("  <unreadable window>")
+    except Exception as exc:  # noqa: BLE001
+        lines.append("  could not list windows: %s" % exc)
+    text = "\n".join(lines)
+    print(text, flush=True)
+    try:
+        (Path(out_dir) / "diagnostics.txt").write_text(text, encoding="utf-8")
+    except Exception:
+        pass
 
 
 class Failed(AssertionError):
@@ -236,8 +259,8 @@ def check_buttons(session):
     found = session.buttons(window)
     names = [(b.window_text() or "") for b in found]
     print("  buttons found: %r" % names, flush=True)
-    session.assert_that("the window exposes real buttons", "at least 8",
-                        len(found) >= 8, "%d buttons" % len(found))
+    session.assert_that("the window exposes real buttons", "at least 7",
+                        len(found) >= 7, "%d buttons" % len(found))
 
     for label, shortcut in EXPECTED_BUTTONS:
         match = None
@@ -481,6 +504,7 @@ def main(argv=None):
         print("\nFAILED: %s" % exc, flush=True)
         if not isinstance(exc, Failed):
             traceback.print_exc()
+        write_diagnostics(out_dir)
     finally:
         if session is not None:
             session.close()

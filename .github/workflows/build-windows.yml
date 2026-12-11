@@ -147,6 +147,8 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 15
+    permissions:
+      contents: write
     env:
       PYTHONUTF8: "1"
       PYTHONIOENCODING: "utf-8"
@@ -194,6 +196,20 @@ jobs:
         with:
           name: windows-uia-evidence
           path: C:\tmp\gui
+
+      - name: Publish the evidence on a branch, where a link can reach it
+        if: always()
+        shell: pwsh
+        run: |
+          git config user.name "build bot"
+          git config user.email "build@users.noreply.github.com"
+          git checkout -B ci-uia-evidence
+          New-Item -ItemType Directory -Force -Path docs/uia | Out-Null
+          Copy-Item C:\tmp\gui\* docs/uia\ -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem docs/uia | Select-Object Name, Length
+          git add docs/uia
+          git commit -m "UI Automation evidence from the Windows runner" || echo "nothing changed"
+          git push --force origin ci-uia-evidence
 
   portable-zip-check:
     name: extract the portable zip and use it like a pen drive copy

@@ -21,7 +21,7 @@ class ConversionError(RuntimeError):
 @dataclass
 class ConvertOptions:
     mode: str = "auto"          # auto | ocr | text
-    dpi: int = 200
+    dpi: int = 200          # measured: 300 reads conjuncts no better, see tools/dpi_experiment.py
     max_pages: int | None = None
     threads: int = 1            # one worker, one thread: 1 GB laptops
     keep_furniture: bool = False
@@ -40,7 +40,6 @@ class ConvertResult:
     title: str
     report: dict = field(default_factory=dict)
     seconds: float = 0.0
-    flags: list = field(default_factory=list)
     normalization: dict = field(default_factory=dict)
 
     def summary(self) -> str:
@@ -96,12 +95,10 @@ def convert_pdf(pdf_path, out_path, options=None, progress=None, cancel=None,
     if not elements.elements:
         raise ConversionError("The pages of %s held no readable text." % pdf_path.name)
 
-    flags = []
     normalization = {}
     if opts.normalize:
         say(0.92, "Checking the Hindi text")
         elements.elements, report_norm = normalize_elements(elements.elements)
-        flags = report_norm.flags
         normalization = report_norm.as_dict()
 
     title = (opts.title or elements.title
@@ -121,7 +118,7 @@ def convert_pdf(pdf_path, out_path, options=None, progress=None, cancel=None,
     say(1.0, "Finished")
     return ConvertResult(output_path=out_path, pages=len(pages), title=title,
                          report=report, seconds=round(time.time() - started, 1),
-                         flags=flags, normalization=normalization)
+                         normalization=normalization)
 
 
 def verify_docx(path) -> dict:

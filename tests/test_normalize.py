@@ -10,7 +10,9 @@ Both directions matter, and the first direction matters more:
   danda).
 
 A normaliser that breaks ज्ञान is worse than no normaliser at all, so every test
-here that checks a repair also checks that its neighbours are untouched.
+here that checks a repair also checks that its neighbours are untouched.  The
+pass repairs only what no correct word can contain; everything else, including
+ज्ञ, प्र and श्च, passes through untouched.
 """
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from pdf_to_accessible_docx.normalize import (  # noqa: E402
-    VIRAMA, find_flags, normalize_elements, normalize_line, normalize_text)
+    normalize_elements, normalize_text)
 
 VIRAMA_CH = "\u094d"
 MATRA_I = "\u093f"
@@ -79,18 +81,6 @@ def test_correct_sentences_are_untouched():
         assert unicodedata.normalize("NFD", fixed) == unicodedata.normalize("NFD", line), \
             "%r came out as %r (%s)" % (line, fixed, changes)
         assert len(fixed) <= len(line), "%r grew to %r" % (line, fixed)
-
-
-def test_correct_words_are_not_flagged_as_doubtful():
-    """ज्ञान and प्रेम are correct words, so the review list must rank them low."""
-    flags = find_flags("ज्ञान और प्रेम दोनों ज़रूरी हैं।", "Line 1")
-    assert flags, "the known confusions should still be listed"
-    assert all(flag.severity == "probably fine" for flag in flags), flags
-
-
-def test_unknown_words_with_the_same_patterns_are_flagged_for_a_look():
-    flags = find_flags("क्षेत्रज्ञता और अप्रतिम", "Line 1")
-    assert any(flag.severity == "check" for flag in flags), flags
 
 
 # ------------------------------------------------------ impossible sequences
@@ -152,35 +142,6 @@ def test_nfc_is_applied_to_the_whole_line():
     assert fixed != split
 
 
-# ---------------------------------------------------------------- the flags
-def test_jnya_pr_shcha_are_flagged_and_never_changed():
-    for word, pattern in (("ज्ञ", "ज्ञ"), ("प्र", "प्र"), ("श्च", "श्च")):
-        fixed, _ = normalize_text(word)
-        assert fixed == word, "%r was rewritten to %r" % (word, fixed)
-        flags = find_flags(word, "Line 1")
-        assert flags, "%r should be flagged" % word
-
-
-def test_anusvara_after_a_halant_is_flagged():
-    flags = find_flags("क" + VIRAMA_CH + "\u0902", "Line 3")
-    assert any("anusvara" in flag.issue for flag in flags), flags
-
-
-def test_flag_carries_the_line_and_the_whole_text():
-    text = "यह ज्ञात नहीं है कि वह आएगा या नहीं।"
-    flags = find_flags(text, "Line 7")
-    assert flags[0].where == "Line 7"
-    assert flags[0].text == text
-    assert "ज्ञात" in flags[0].word
-
-
-def test_a_repaired_line_is_also_flagged_for_a_human():
-    broken = "श" + VIRAMA_CH + MATRA_I + "क्षा"
-    fixed, _, flags = normalize_line(broken, "Line 2")
-    assert fixed != broken
-    assert flags, "a repair this deep should still be offered for review"
-
-
 # ------------------------------------------------------------- whole document
 def test_elements_are_walked_and_rebuilt():
     elements = [
@@ -199,8 +160,7 @@ def test_elements_are_walked_and_rebuilt():
     assert out[4][1][0][0] == (True, "नाम")
     assert report.lines == 9          # title, heading, para, 2 items, 4 cells
     assert report.fixed >= 2
-    assert report.flags
-    assert "to review" in report.summary()
+    assert "Repaired" in report.summary()
 
 
 def test_report_as_dict_is_json_ready():
@@ -210,7 +170,7 @@ def test_report_as_dict_is_json_ready():
     row = report.as_dict()
     json.dumps(row, ensure_ascii=False)
     assert row["fixed"] == 1
-    assert row["flags"][0]["where"] == "Line 1"
+    assert row["lines_checked"] == 1
 
 
 if __name__ == "__main__":

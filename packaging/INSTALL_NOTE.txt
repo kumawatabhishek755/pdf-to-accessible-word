@@ -16,10 +16,10 @@ title and the document language.
 
 Two things worth knowing on the first run:
 
-  * Every button carries its shortcut in its own label, F1 lists them all, and
-    Ctrl+R opens the lines that may hold a misread word. Those lines are listed,
-    never changed by the app, because the same shapes make real words: ज्ञान,
-    प्रेम and शास्त्र are correct.
+  * Every button carries its shortcut in its own label, and F1 lists them all.
+    The app repairs Hindi sequences that no word can contain and leaves every
+    other word exactly as the OCR read it, because the same shapes make real
+    words: ज्ञान, प्रेम and शास्त्र are correct.
   * The OCR models are the only download. "Not now" is a real answer; the
     Convert menu can fetch them later.
 
@@ -46,9 +46,9 @@ desktop. Treat the first run as a check, not a promise.
 
 पहली बार चलाते समय दो बातें:
 
-  * हर बटन पर उसका शॉर्टकट भी लिखा है, F1 से सारे शॉर्टकट दिखते हैं, और Ctrl+R
-    से वे पंक्तियाँ खुलती हैं जिनमें कोई शब्द गलत पढ़ा गया हो सकता है। ऐप उन
-    शब्दों को अपने आप नहीं बदलता, क्योंकि ज्ञान, प्रेम और शास्त्र सही शब्द हैं।
+  * हर बटन पर उसका शॉर्टकट भी लिखा है और F1 से सारे शॉर्टकट दिखते हैं। ऐप सिर्फ़
+    वे अक्षर-समूह ठीक करता है जो किसी सही शब्द में हो ही नहीं सकते; बाकी सब
+    वैसा ही रहता है, क्योंकि ज्ञान, प्रेम और शास्त्र सही शब्द हैं।
   * ओसीआर मॉडल ही एकमात्र डाउनलोड हैं। "Not now" भी सही जवाब है; बाद में
     Convert मेन्यू से डाउनलोड कर सकते हैं।
 
