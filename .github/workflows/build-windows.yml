@@ -589,7 +589,7 @@ jobs:
 
             Free and open source (MIT). Nothing leaves your computer: the PDF is
             read here, the Word file is written here, and the only internet use
-            is the one-time download of the OCR models (about 89 MB), which you
+            is the one-time download of the OCR models (about 85 MB), which you
             are asked about first. Source:
             https://github.com/saralhq/pdf-to-accessible-word
 

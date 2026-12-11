@@ -58,7 +58,7 @@ your PC" दिखाएगा। **More info** दबाइए, फिर **Run
 **कैसे चलाएँ**
 
 1. इंस्टॉलर चलाइए, या पोर्टेबल फ़ोल्डर की exe चलाइए।
-2. पहली बार ऐप पूछेगा कि ओसीआर मॉडल (लगभग 89 मेगाबाइट) डाउनलोड करें या नहीं।
+2. पहली बार ऐप पूछेगा कि ओसीआर मॉडल (लगभग 85 मेगाबाइट) डाउनलोड करें या नहीं।
    "Download now" चुनिए। यह एक ही बार होता है, इसके बाद इंटरनेट की ज़रूरत नहीं।
    आप "Not now" भी चुन सकते हैं; बाद में Convert मेन्यू से डाउनलोड कर सकते हैं।
 3. **Add PDF files** (Ctrl+O) दबाकर पीडीएफ़ चुनिए।
@@ -142,7 +142,7 @@ The release is published only after those checks pass.
 * Windows 10 or 11, 64-bit.
 * About 1 GB of RAM is enough: one worker, one thread, one page at a time
   (Indra peaks around 600 MB for an A4 page).
-* The OCR models (about 89 MB) are downloaded once, on your say-so.
+* The OCR models (about 85 MB) are downloaded once, on your say-so.
 * `indra-ocr` is pinned to `>=1.2.0,<2` in `requirements.txt`, so a future major
   release cannot quietly change how the OCR behaves underneath you.
 

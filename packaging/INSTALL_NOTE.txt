@@ -8,7 +8,7 @@ This app is free and open source. The full source code is here:
 Nothing leaves your computer. There is no account and no cloud service. Your
 PDF is read on this machine, the Word file is written on this machine, and the
 only time the app uses the internet is the one-time download of the OCR models
-(about 89 MB), which you are asked about first. After that it works offline.
+(about 85 MB), which you are asked about first. After that it works offline.
 
 It turns a PDF into a Word file that a screen reader can read properly: real
 heading levels, real tables with a marked header row, real lists, a document
@@ -41,7 +41,7 @@ conversion.
 
 आपका कोई भी डेटा इस कंप्यूटर से बाहर नहीं जाता। कोई अकाउंट नहीं, कोई क्लाउड
 नहीं। पीडीएफ़ इसी कंप्यूटर पर पढ़ी जाती है और वर्ड फ़ाइल भी इसी कंप्यूटर पर
-बनती है। इंटरनेट की ज़रूरत सिर्फ़ एक बार होती है, जब ओसीआर मॉडल (लगभग 89
+बनती है। इंटरनेट की ज़रूरत सिर्फ़ एक बार होती है, जब ओसीआर मॉडल (लगभग 85
 मेगाबाइट) डाउनलोड होते हैं, और उससे पहले आपसे पूछा जाता है। उसके बाद ऐप
 बिना इंटरनेट के काम करता है।
 

@@ -3,7 +3,7 @@
 Two jobs live here:
 
 * Model management.  The installer stays small because the models are not in
-  it; they are fetched on demand (about 89 MB without the math models) and
+  it; they are fetched on demand (about 85 MB without the math models) and
   cached, and the app asks the user before fetching anything.
 * A thin wrapper that streams pages, one at a time, so a 1 GB laptop can convert
   a long PDF without loading it all.  Indra is used with one worker and one
@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 HF_REPO = "datalab-to/indra-ocr"
-MODEL_MB_APPROX = 89
+MODEL_MB_APPROX = 85
 MODEL_FILES = ("det.onnx", "rec.onnx", "meta.json")
 
 
