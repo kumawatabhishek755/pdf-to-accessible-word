@@ -245,7 +245,10 @@ jobs:
           path: C:\tmp\gui
 
       - name: Publish the evidence on a branch, where a link can reach it
-        if: always()
+        # Hand-started runs only.  A branch appearing on every push is clutter on
+        # a repository whose real history is one branch, and it has to be tidied
+        # by hand afterwards.  The same evidence is in this run's artifacts.
+        if: always() && github.event_name == 'workflow_dispatch'
         continue-on-error: true
         shell: pwsh
         run: |
@@ -280,7 +283,7 @@ jobs:
           } else {
             Write-Host "no report.json was written: the test never got as far as starting the app"
           }
-          if (-not $ok) { throw "the window did not pass its UI Automation checks; the evidence is on the ci-uia-evidence branch" }
+          if (-not $ok) { throw "the window did not pass its UI Automation checks; the evidence is in this run's windows-uia-evidence artifact" }
 
   portable-zip-check:
     name: extract the portable zip and use it like a pen drive copy
@@ -376,11 +379,11 @@ jobs:
           "verdict: $verdict" | Tee-Object -FilePath $trace -Append
           "exit code: $($proc.ExitCode)" | Tee-Object -FilePath $trace -Append
           Get-Content $trace -Tail 10
-          if ($verdict -ne "still running") { throw "$verdict (the trace is on the ci-portable-evidence branch)" }
+          if ($verdict -ne "still running") { throw "$verdict (the trace is in this run's portable-check-evidence artifact)" }
           if ($proc.ExitCode -ne 0) { throw "the portable copy failed ($($proc.ExitCode)); the trace is on the ci-portable-evidence branch" }
 
       - name: Publish the trace on a branch, where a link can reach it
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch'
         continue-on-error: true
         shell: pwsh
         run: |
@@ -499,11 +502,11 @@ jobs:
             if ($mb -ne $lastMb) { $lastMb = $mb; $lastChangeAt = $clock.Elapsed.TotalSeconds }
             elseif (($clock.Elapsed.TotalSeconds - $lastChangeAt) -ge 300) {
               $proc.Kill()
-              throw "nothing changed for five minutes, so the download is stuck; the trace is on the ci-models-evidence branch"
+              throw "nothing changed for five minutes, so the download is stuck; the trace is in this run's models-guard-evidence artifact"
             }
             if ($clock.Elapsed.TotalSeconds -ge 900) {
               $proc.Kill()
-              throw "the app did not finish in 15 minutes; the trace is on the ci-models-evidence branch"
+              throw "the app did not finish in 15 minutes; the trace is in this run's models-guard-evidence artifact"
             }
           }
           "exit code: $($proc.ExitCode)" | Tee-Object -FilePath $trace -Append
@@ -540,7 +543,7 @@ jobs:
           Write-Host "the app reported one conversion, no failures"
 
       - name: Publish the guard's evidence on a branch
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch'
         continue-on-error: true
         shell: pwsh
         run: |
@@ -559,6 +562,16 @@ jobs:
           git add -A docs/models
           git commit -m "Model download evidence from the Windows runner"
           git push --force origin ci-models-evidence
+
+      - name: Keep the guard's trace with the run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: models-guard-evidence
+          path: |
+            C:\tmp\guard\*.txt
+            C:\tmp\guard\window.png
+          if-no-files-found: ignore
 
   release:
     name: publish the installer and the portable zip
