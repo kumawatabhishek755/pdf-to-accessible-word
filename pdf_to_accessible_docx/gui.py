@@ -334,7 +334,12 @@ class MainFrame(wx.Frame):
         self.settings = load_settings()
         self.files = []
         self.last_output = None
-        self.speaker = tts.default_speaker()
+        # An automated run has nobody to listen, and the machine it runs on may
+        # have no sound card at all.  A real speech engine there only adds a
+        # device to fail on while the test is closing the window, so the test
+        # gets a speaker that writes the line down and nothing else.
+        self.automated = bool(automate or screenshot)
+        self.speaker = tts.NullSpeaker() if self.automated else tts.default_speaker()
         self.speak_status = bool(self.settings.get("speak_status", True))
         self.output_dir = Path(self.settings.get("output_dir") or default_output_dir())
         self._busy = False
